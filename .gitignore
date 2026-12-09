@@ -1,0 +1,57 @@
+# Environment & Secrets (NEVER commit credentials)
+.env
+.env.*
+*.env
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.secret
+*secret*
+*credential*
+*credentials*
+*token*
+auth.json
+opencode.json
+opencode.jsonc
+.opencode/
+.band/
+.jam/
+jam.db
+jam.db-wal
+jam.db-shm
+
+# Dependencies & Virtual Environments
+node_modules/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Build Caches & Artifacts
+dist/
+build/
+out/
+target/
+.next/
+.nuxt/
+.cache/
+*.egg-info/
+*.log
+*.tmp
+*.bak
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
