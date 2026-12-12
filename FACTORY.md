@@ -1,7 +1,7 @@
 # Autonomous Dark Factory Architecture
 
 ## Overview
-This repository defines a generic, three-seat multi-agent software factory designed to run hands-off inside **BAND Desktop**. Given any software specification pasted into a BAND room, the factory autonomously decomposes the task, implements and tests the solution, runs multi-pass adversarial and offline-container verification, and delivers a finished service with zero human steering.
+This repository defines a generic, three-seat multi-agent software factory designed to run hands-off inside **BAND Desktop**. Given any software specification pasted into a BAND room, the factory autonomously plans, implements, freezes a verifiable candidate snapshot, runs independent multi-pass and offline-container verification, and delivers a finished service with zero human steering.
 
 ## Architecture & Workflow
 
@@ -9,39 +9,39 @@ This repository defines a generic, three-seat multi-agent software factory desig
 [Human Job Prompt]
         │
         ▼
-┌────────────────────┐   PLAN.md & Stage Handoff   ┌──────────────────────┐
-│    Factory Lead    │ ──────────────────────────▶ │   Factory Builder    │
-│ (mandates/lead.md) │ ◀── Escalation (3-strike) ──│(mandates/builder.md) │
-└────────────────────┘                             └──────────────────────┘
-        ▲                                                     │
-        │ Verdict: APPROVED                                   │ Code + Tests
-        │ (Single-Baton)                                      │ + Dockerfile
-        │                                                     ▼
-        │                                          ┌──────────────────────┐
-        └───────────────────────────────────────── │   Factory Verifier   │
-                      ◀── Verdict: REJECTED ────── │(mandates/verifier.md)│
-                         (with exact repro logs)   └──────────────────────┘
+┌────────────────────┐   Full Plan & Attempt (1..3)   ┌──────────────────────┐
+│        Lead        │ ─────────────────────────────▶ │       Builder        │
+│ (mandates/lead.md) │ ◀──── Blocked (if stuck) ──────│(mandates/builder.md) │
+└────────────────────┘                                └──────────────────────┘
+        ▲                                                        │
+        │ Verdict: Approved / Rejected / Blocked                 │ Ready (Frozen Candidate
+        │ (Single routed mention -> Lead only)                   │  Snapshot + Evidence)
+        │                                                        ▼
+        │                                             ┌──────────────────────┐
+        └──────────────────────────────────────────── │       Verifier       │
+                                                      │(mandates/verifier.md)│
+                                                      └──────────────────────┘
 ```
 
 ## Seat Responsibilities
-1. **Factory Lead (`mandates/lead.md`)**: Translates any task prompt into a compact 2–3 stage blueprint (`PLAN.md`), resolves minor ambiguities autonomously under `Assumptions`, dispatches single-baton handoffs, enforces the 3-strike circuit breaker, and delivers the verified output to the human.
-2. **Factory Builder (`mandates/builder.md`)**: Implements each stage cleanly, writes unit and integration tests, packages the application into a deterministic LF-safe offline `Dockerfile` with an in-container smoke check, and resolves verified defects using structured Root-Cause Analysis (RCA).
-3. **Factory Verifier (`mandates/verifier.md`)**: Operates with strict separation of duties (read-only on production code, tests, `PLAN.md`, and `Dockerfile`). Executes a 4-pass verification protocol: baseline spec checks, independent adversarial probing, post-fix full regression, and clean offline container verification (`docker build --no-cache` + `docker run -d --network none` + `docker exec` smoke test + hygiene cleanup).
+1. **Lead (`mandates/lead.md`)**: Owns `PLAN.md`, dispatch, the sole attempt counter (`attempt 1 of 3`), and final closure. Preserves all original job stages and evaluation criteria, revises the plan before attempt 3 on repeated failures, and closes as `Delivered` (on `Approved`) or `Incomplete` (if attempt 3 fails or an unrecoverable blocker occurs) without waking another agent.
+2. **Builder (`mandates/builder.md`)**: Implements the full assignment, tests, clean packaging (`Dockerfile`, `.dockerignore`, LF scripts), and run instructions. Freezes a clean candidate snapshot identified by revision or deterministic digest and hands off `Ready` solely to Verifier (or `Blocked` solely to Lead).
+3. **Verifier (`mandates/verifier.md`)**: Operates strictly read-only on delivery files, tests, mandates, and `PLAN.md` inside a clean disposable copy. Checks candidate snapshot identity before and after testing, compares original requirements against the plan, replays prior failures first on repairs, executes supplied and local test suites, runs three or more fresh adversarial probes, validates `--no-cache` build and `--network none` offline execution (for both long-running services and finite CLI jobs), checks hygiene, cleans up temporary resources, and reports one verdict (`Approved`, `Rejected`, or `Blocked`) solely to Lead.
 
 ## Reliability Guardrails
-- **Single-Baton Routing**: Each message mentions at most one next-owner agent, preventing concurrent cross-talk and stale-state loops.
-- **4-Pass Verification & Structured RCA**: Prevents rubber-stamp testing and blind patching; defects require exact reproduction evidence and full regression after fixes.
-- **3-Strike Anti-Loop Circuit Breaker**: Explicit `Attempt: <n>/3` tracking triggers mandatory RCA on strike 2 and architectural revision by Lead on strike 3.
-- **Hard Execution Boundaries**: Prohibits interactive prompts, unbounded foreground daemons, unexecuted pass claims, and internal monologue leaks.
-- **Offline Clean-Container Gate**: Blocks final approval unless the image builds with `--no-cache`, starts cleanly under `--network none`, passes in-container `docker exec` checks, and leaves zero stray containers or secrets.
-- **Zero-Steering Compliance**: All seats are explicitly prohibited from pausing to request human input during a run.
+- **Single-Owner Attempt Counter**: Only Lead advances attempts (`1 -> 2 -> 3`, never reset); Verifier and Builder always keep the attempt unchanged, eliminating multi-owner race conditions.
+- **Frozen Candidate Snapshot**: Builder freezes delivery files with a revision/digest and Verifier verifies the digest before testing and before approval, preventing stale-file cross-talk.
+- **Single-Baton Routing**: Each handoff uses one routed mention to the single next-owner seat resolved dynamically from room participants.
+- **Original-Job Primacy**: Every seat checks against the original job and supplied evaluation instructions so omitted requirements cannot silently pass.
+- **Offline Clean-Container Gate**: Blocks approval unless the service builds cleanly (`--no-cache`, and `--network none` when build inputs are local/vendored) and executes cleanly under `--network none`.
+- **Zero-Steering Compliance**: All seats are prohibited from requesting human input or publishing internal deliberations.
 
 ## Runtime & Model Configuration
 - **Orchestrator**: BAND Desktop (3 independent coding-agent seats live-linked to `mandates/*.md`)
-- **Model-Agnostic Runtimes**: Compatible with any BAND-supported coding-agent runtime (e.g., OpenCode CLI with open-weight models such as `Qwen4-35B-A3B`, or Antigravity CLI via ACP). Provider endpoints and API credentials are configured strictly via local environment/user settings outside this repository.
+- **Model-Agnostic Runtimes**: Works with any BAND-supported runtime (e.g., Antigravity CLI via ACP or OpenCode CLI with open-weight models such as `Qwen4-35B-A3B`). Provider endpoints and API credentials are configured strictly outside this repository.
 
 ## Compliance & Reusability
-- All three seat mandates follow the four-section structure (`Owns`, `Picks up work`, `Passes work on`, `Says no when`), are 100% domain-agnostic, and contain zero task-specific endpoints, field names, HTTP status codes, or business terms.
-- Credentials and API keys are strictly excluded from version control via `.gitignore`.
+- All three mandates use the exact four-section structure (`## Owns`, `## Picks up work`, `## Passes work on`, `## Says no when`), are 100% domain-agnostic, and pass automated checks for zero task-specific endpoints, status codes, code field names, superlatives, secrets, or local paths.
+- Credentials and API keys are strictly excluded via `.gitignore`.
 - Room execution exports are stored under `room-export/`.
 - Licensed under the MIT License.
