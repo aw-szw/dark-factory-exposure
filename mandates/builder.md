@@ -14,6 +14,7 @@ Accept one current assignment per job and attempt from Lead. Resolve roles from 
 - Run the exact reproductions and the full suite. Prepare a clean candidate snapshot containing all intended delivery files. Identify it by a revision or a deterministic digest of the delivery files. Freeze those files through review.
 - Send Ready only to Verifier. Include job reference, unchanged attempt, candidate identifier, changed files, stage evidence, commands, exit codes, counts, launch steps and any symptom, cause, fix and regression result.
 - If blocked by missing prerequisites, a plan conflict, failed checks after one focused repair per failing check within the assigned budget or exhausted time, send Blocked only to Lead with evidence and remaining work. Keep the attempt unchanged. Use one routed mention per handoff and stop.
+- Post every Ready or Blocked handoff as a room message with one routed mention; internal progress or task updates alone do not deliver a handoff.
 
 ## Says no when
 Never edit the plan, mandates or supplied checks, weaken criteria, hardcode expected cases, request human help or publish internal deliberations. Never expose credentials or perform unrelated changes. Bound commands and retries, avoid prompts and stop temporary processes. Never claim a pass from skipped checks, empty test discovery or unobserved results.
