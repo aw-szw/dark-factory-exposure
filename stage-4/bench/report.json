@@ -1,28 +1,28 @@
 {
   "banded_max_scale_http": {
     "known_read_latencies_ms": [
-      208.11,
-      262.8
+      200.19,
+      253.05
     ],
-    "known_read_peak_ms": 262.8,
+    "known_read_peak_ms": 253.05,
     "operation_latencies_ms": [
-      3.79,
-      3.05,
-      3.95,
-      226.73
+      3.55,
+      3.3,
+      3.64,
+      164.95
     ],
-    "operation_peak_ms": 226.73,
+    "operation_peak_ms": 164.95,
     "plan_latencies_ms": [
-      479.55,
-      500.38,
-      471.85,
-      494.0,
-      496.22
+      414.66,
+      363.77,
+      367.04,
+      377.73,
+      390.45
     ],
-    "plan_median_ms": 494.0,
-    "plan_min_ms": 471.85,
-    "plan_peak_ms": 500.38,
-    "setup_ms": 41375.63,
+    "plan_median_ms": 377.73,
+    "plan_min_ms": 363.77,
+    "plan_peak_ms": 414.66,
+    "setup_ms": 36142.14,
     "upgrades_returned": 7066,
     "volume": {
       "advisories": 600,
@@ -37,14 +37,14 @@
     }
   },
   "max_scale_http": {
-    "import_ms": 1930.77,
+    "import_ms": 1947.52,
     "known_read_latencies_ms": [
-      253.28,
-      297.78,
-      230.1,
-      326.08
+      146.55,
+      224.5,
+      140.56,
+      213.55
     ],
-    "known_read_peak_ms": 326.08,
+    "known_read_peak_ms": 224.5,
     "max_volume": {
       "advisories": 600,
       "deployments": 300,
@@ -60,34 +60,34 @@
       "yanked_releases": 200
     },
     "operation_latencies_ms": [
-      3.31,
-      3.1,
-      3.29,
-      294.68,
-      14.68
+      4.04,
+      3.26,
+      3.39,
+      139.21,
+      4.63
     ],
-    "operation_peak_ms": 294.68,
+    "operation_peak_ms": 139.21,
     "plan_latencies_ms": [
-      605.34,
-      564.75,
-      573.73,
-      571.37,
-      608.38
+      441.36,
+      353.24,
+      311.68,
+      331.9,
+      343.71
     ],
-    "plan_median_ms": 573.73,
-    "plan_min_ms": 564.75,
-    "plan_peak_ms": 608.38,
+    "plan_median_ms": 343.71,
+    "plan_min_ms": 311.68,
+    "plan_peak_ms": 441.36,
     "upgrades_returned": 2666
   },
   "paired": {
     "quarters": [
       {
-        "candidate_failures": 149,
-        "candidate_loss": 300403940,
-        "candidate_peak_ms": 6.63,
-        "candidate_upgrades": 398,
-        "candidate_wall_s": 0.6,
-        "delta": -13557045,
+        "candidate_failures": 150,
+        "candidate_loss": 300392740,
+        "candidate_peak_ms": 6.29,
+        "candidate_upgrades": 399,
+        "candidate_wall_s": 0.67,
+        "delta": -13568245,
         "meta": {
           "acceptances": 128,
           "advisories_per_pkg": 6,
@@ -121,25 +121,25 @@
           "yanked_releases": 19
         },
         "outcome": "win",
-        "pct_change": -4.318,
+        "pct_change": -4.322,
         "quarter": "accepted_freeze",
         "reference_failures": 170,
         "reference_loss": 313960985,
-        "reference_peak_ms": 7.25,
+        "reference_peak_ms": 7.24,
         "reference_upgrades": 437,
-        "reference_wall_s": 0.49,
+        "reference_wall_s": 0.53,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 1101,
         "validated_plans": 174
       },
       {
-        "candidate_failures": 392,
-        "candidate_loss": 265533810,
-        "candidate_peak_ms": 10.78,
-        "candidate_upgrades": 813,
-        "candidate_wall_s": 1.03,
-        "delta": -22644395,
+        "candidate_failures": 379,
+        "candidate_loss": 263632505,
+        "candidate_peak_ms": 12.87,
+        "candidate_upgrades": 805,
+        "candidate_wall_s": 1.11,
+        "delta": -24545700,
         "meta": {
           "acceptances": 40,
           "advisories_per_pkg": 6,
@@ -173,25 +173,25 @@
           "yanked_releases": 16
         },
         "outcome": "win",
-        "pct_change": -7.858,
+        "pct_change": -8.518,
         "quarter": "flaky_teams",
         "reference_failures": 404,
         "reference_loss": 288178205,
-        "reference_peak_ms": 15.03,
+        "reference_peak_ms": 17.76,
         "reference_upgrades": 769,
-        "reference_wall_s": 1.05,
+        "reference_wall_s": 1.11,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 2202,
         "validated_plans": 180
       },
       {
-        "candidate_failures": 284,
-        "candidate_loss": 157530855,
-        "candidate_peak_ms": 9.68,
-        "candidate_upgrades": 690,
-        "candidate_wall_s": 1.42,
-        "delta": -11643875,
+        "candidate_failures": 272,
+        "candidate_loss": 157325470,
+        "candidate_peak_ms": 12.25,
+        "candidate_upgrades": 673,
+        "candidate_wall_s": 1.47,
+        "delta": -11849260,
         "meta": {
           "acceptances": 58,
           "advisories_per_pkg": 6,
@@ -225,25 +225,25 @@
           "yanked_releases": 25
         },
         "outcome": "win",
-        "pct_change": -6.883,
+        "pct_change": -7.004,
         "quarter": "amend_withdraw",
         "reference_failures": 323,
         "reference_loss": 169174730,
-        "reference_peak_ms": 15.25,
+        "reference_peak_ms": 18.21,
         "reference_upgrades": 770,
-        "reference_wall_s": 1.21,
+        "reference_wall_s": 1.23,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 3303,
         "validated_plans": 180
       },
       {
-        "candidate_failures": 227,
-        "candidate_loss": 144034475,
-        "candidate_peak_ms": 8.6,
-        "candidate_upgrades": 572,
-        "candidate_wall_s": 1.23,
-        "delta": -3312225,
+        "candidate_failures": 225,
+        "candidate_loss": 144033860,
+        "candidate_peak_ms": 7.48,
+        "candidate_upgrades": 573,
+        "candidate_wall_s": 1.26,
+        "delta": -3312840,
         "meta": {
           "acceptances": 59,
           "advisories_per_pkg": 7,
@@ -281,9 +281,9 @@
         "quarter": "late_events",
         "reference_failures": 317,
         "reference_loss": 147346700,
-        "reference_peak_ms": 15.33,
+        "reference_peak_ms": 14.55,
         "reference_upgrades": 719,
-        "reference_wall_s": 1.03,
+        "reference_wall_s": 1.05,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 4404,
@@ -291,11 +291,11 @@
       },
       {
         "candidate_failures": 205,
-        "candidate_loss": 283149285,
-        "candidate_peak_ms": 6.48,
-        "candidate_upgrades": 526,
-        "candidate_wall_s": 0.88,
-        "delta": -8511960,
+        "candidate_loss": 284006075,
+        "candidate_peak_ms": 12.79,
+        "candidate_upgrades": 527,
+        "candidate_wall_s": 0.91,
+        "delta": -7655170,
         "meta": {
           "acceptances": 108,
           "advisories_per_pkg": 6,
@@ -329,13 +329,13 @@
           "yanked_releases": 29
         },
         "outcome": "win",
-        "pct_change": -2.918,
+        "pct_change": -2.625,
         "quarter": "shared_pressure",
         "reference_failures": 191,
         "reference_loss": 291661245,
-        "reference_peak_ms": 10.29,
+        "reference_peak_ms": 7.75,
         "reference_upgrades": 493,
-        "reference_wall_s": 0.83,
+        "reference_wall_s": 0.86,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 5505,
@@ -344,9 +344,9 @@
       {
         "candidate_failures": 590,
         "candidate_loss": 1081495290,
-        "candidate_peak_ms": 25.66,
+        "candidate_peak_ms": 25.18,
         "candidate_upgrades": 1364,
-        "candidate_wall_s": 7.13,
+        "candidate_wall_s": 7.11,
         "delta": -7639405,
         "meta": {
           "acceptances": 252,
@@ -387,9 +387,9 @@
         "quarter": "banded_scale",
         "reference_failures": 722,
         "reference_loss": 1089134695,
-        "reference_peak_ms": 120.1,
+        "reference_peak_ms": 124.6,
         "reference_upgrades": 1596,
-        "reference_wall_s": 7.59,
+        "reference_wall_s": 7.72,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 6606,
@@ -397,19 +397,19 @@
       }
     ],
     "summary": {
-      "candidate_peak_ms": 25.66,
+      "candidate_peak_ms": 25.18,
       "count": 6,
       "losses": 0,
-      "mean_candidate_loss": 372024609.167,
-      "mean_delta": -11218150.833,
-      "mean_pct_change": -2.927,
+      "mean_candidate_loss": 371814323.333,
+      "mean_delta": -11428436.667,
+      "mean_pct_change": -2.982,
       "mean_reference_loss": 383242760.0,
       "rule3_violations": 0,
       "rule4_violations": 0,
       "ties": 0,
       "validated_plans": 1071,
       "wins": 6,
-      "worst_regression_abs": -3312225,
+      "worst_regression_abs": -3312840,
       "worst_regression_pct": -0.701
     }
   }

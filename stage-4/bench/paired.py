@@ -574,43 +574,55 @@ def validate_plan(ctx, upgrades):
     return rule3, rule4
 
 
-def _team_reliability(scenario, plans, scan_events, deps_by_id):
+def _team_reliability(plans, scan_events, deps_by_id, current_day):
     scans_by_dep = {}
     for dep_id, events in scan_events.items():
         scans_by_dep[dep_id] = sorted(events, key=lambda x: (x[0], x[1]))
-    team_rates = scenario["team_rates"]
-    totals = {}
-    successes = {}
+    groups = {}
     for rec in plans:
         dep = deps_by_id.get(rec["deployment_id"])
         if dep is None:
             continue
-        team_id = dep["team_id"]
-        if team_id not in team_rates:
-            continue
-        found = None
-        for scan_day, _seq, pkgs in scans_by_dep.get(rec["deployment_id"], ()):
-            if scan_day > rec["day"]:
-                found = pkgs
-                break
-        if found is None:
-            continue
-        actual_text = found.get((rec["ecosystem"], rec["package"]))
-        actual_vt = (
-            None
-            if actual_text is None
-            else try_version_key(rec["ecosystem"], actual_text)
+        key = (rec["deployment_id"], rec["ecosystem"], rec["package"])
+        groups.setdefault(key, []).append(
+            (rec["day"], rec["seq"], dep["team_id"], rec["target_vt"])
         )
-        totals[team_id] = totals.get(team_id, 0) + 1
-        if actual_vt is not None and actual_vt >= rec["target_vt"]:
-            successes[team_id] = successes.get(team_id, 0) + 1
+    totals = {}
+    successes = {}
+    for (dep_id, eco, pkg), items in groups.items():
+        items.sort(key=lambda item: (item[0], item[1]))
+        scans = scans_by_dep.get(dep_id, ())
+        for idx, (plan_day, plan_seq, team_id, target_vt) in enumerate(items):
+            if plan_day >= current_day:
+                continue
+            next_key = None
+            if idx + 1 < len(items):
+                next_key = (items[idx + 1][0], items[idx + 1][1])
+            success = False
+            for scan_day, scan_seq, pkgs in scans:
+                scan_key = (scan_day, scan_seq)
+                if scan_key <= (plan_day, plan_seq):
+                    continue
+                if next_key is not None and scan_key >= next_key:
+                    break
+                if (eco, pkg) not in pkgs:
+                    success = True
+                    break
+                actual_vt = try_version_key(eco, pkgs[(eco, pkg)])
+                if (
+                    target_vt is not None
+                    and actual_vt is not None
+                    and actual_vt >= target_vt
+                ):
+                    success = True
+                    break
+            totals[team_id] = totals.get(team_id, 0) + 1
+            if success:
+                successes[team_id] = successes.get(team_id, 0) + 1
     out = {}
     for team_id, total in totals.items():
         success = successes.get(team_id, 0)
-        rate = (success + 1.0) / (total + 2.0)
-        if rate < 0.1:
-            rate = 0.1
-        out[team_id] = rate
+        out[team_id] = max(100, ((success + 2) * 1000) // (total + 2))
     return out
 
 
@@ -824,7 +836,7 @@ def simulate(scenario, policy_fn, validate=False):
                     needed_pkgs.update(obs_packages[dep_id].keys())
                 for e in open_exposures:
                     needed_pkgs.add((e["ecosystem"], e["package"]))
-                reliability = _team_reliability(scenario, plans, scan_events, deps_by_id)
+                reliability = _team_reliability(plans, scan_events, deps_by_id, day)
                 ctx_deps = {}
                 for dep_id in needed_deps:
                     dep = deps_by_id[dep_id]
@@ -841,7 +853,7 @@ def simulate(scenario, policy_fn, validate=False):
                         "packages": dict(obs_packages[dep_id]),
                         "freezes": known_freezes,
                         "frozen": frozen,
-                        "reliability": reliability.get(dep["team_id"], 1.0),
+                        "reliability": reliability.get(dep["team_id"], 1000),
                     }
                 ctx_releases = {}
                 yanked = set()
@@ -903,6 +915,8 @@ def simulate(scenario, policy_fn, validate=False):
                     rule3_violations += r3
                     rule4_violations += r4
                     validated_plans += 1
+                plan_seq = seq
+                seq += 1
                 for u in upgrades:
                     dep_id = u["deployment_id"]
                     dep = deps_by_id[dep_id]
@@ -915,6 +929,7 @@ def simulate(scenario, policy_fn, validate=False):
                     plans.append(
                         {
                             "day": day,
+                            "seq": plan_seq,
                             "deployment_id": dep_id,
                             "ecosystem": eco,
                             "package": pkg,

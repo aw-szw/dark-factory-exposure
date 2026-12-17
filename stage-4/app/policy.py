@@ -275,7 +275,7 @@ def _candidate_no_deps(ctx):
         gap = _next_gap(day, dep)
         if gap <= 0:
             continue
-        crit = dep["criticality"] * dep.get("reliability", 1.0)
+        crit = dep["criticality"] * dep.get("reliability", 1000)
         open_mask = 0
         unit_weights = [0] * len(pdata.adv_ids)
         total_without_unit = 0
@@ -669,26 +669,18 @@ class _DepData:
             for q, range_set in incoming_ranges_by_q.items():
                 ranges_list = tuple(sorted(range_set, key=repr))
                 q_keys = release_keys[q]
-                all_mask = (1 << len(q_keys)) - 1
-                if any(
-                    intro is None and fixed is None
-                    for ranges in ranges_list
-                    for intro, fixed in ranges
-                ):
-                    masks = {vt: all_mask for vt in q_keys}
-                else:
-                    masks = {}
-                    for vt in q_keys:
-                        mask = 0
-                        for idx, ranges in enumerate(ranges_list):
-                            for intro, fixed in ranges:
-                                if intro is not None and vt < intro:
-                                    continue
-                                if fixed is not None and vt >= fixed:
-                                    continue
-                                mask |= 1 << idx
-                                break
-                        masks[vt] = mask
+                masks = {}
+                for vt in q_keys:
+                    mask = 0
+                    for idx, ranges in enumerate(ranges_list):
+                        for intro, fixed in ranges:
+                            if intro is not None and vt < intro:
+                                continue
+                            if fixed is not None and vt >= fixed:
+                                continue
+                            mask |= 1 << idx
+                            break
+                    masks[vt] = mask
                 incoming_masks[q] = masks
             snap = (
                 cur,
@@ -871,6 +863,8 @@ class _DepData:
             inc_mask_map = incoming_masks.get(viol)
             seen_cand = {}
             for vt, _vtext in candidates.get(viol, ()):
+                if (eco, viol[1], vt) in yanked:
+                    continue
                 rq = reqs(viol, vt)
                 ok = True
                 for target, ranges in rq:
@@ -1282,7 +1276,7 @@ def _candidate_deps(ctx):
             return None
         pdata = get_pdata(eco, pkg)
         cur_idx = pdata.rel_index.get(data.cur[pk])
-        crit = dep["criticality"] * dep.get("reliability", 1.0)
+        crit = dep["criticality"] * dep.get("reliability", 1000)
         exposures = by_pair.get(key, [])
         sig = tuple(
             (e["advisory_id"], e["fix_by"], e.get("accepted_until")) for e in exposures
@@ -1340,6 +1334,8 @@ def _candidate_deps(ctx):
         seen_sig = set()
         root_options = []
         for vt, vtext in data.candidates.get(pair, ()):
+            if (eco, pkg, vt) in ctx.yanked:
+                continue
             j = pdata.rel_index.get(vt)
             if j is None or pdata.yanked[j]:
                 continue
@@ -1756,6 +1752,8 @@ def _candidate_deps(ctx):
             last_rq = None
             last_ok = False
             for vt, _vtext in data.candidates.get(pair, ()):
+                if (pair[0], pair[1], vt) in ctx.yanked:
+                    continue
                 rq = data.reqs(pair, vt)
                 if rq is not last_rq:
                     last_ok = True

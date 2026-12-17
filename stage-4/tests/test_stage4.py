@@ -245,6 +245,241 @@ class Stage4Case(unittest.TestCase):
         s, doc2 = self.req("GET", "/_test/export")
         self.assertEqual(doc2["data"], before)
 
+    def test_acceptance_until_eq_day_export_import(self):
+        self.assertEqual(self.scan(5)[0], 200)
+        self.assertEqual(self.advisory(6)[0], 201)
+        s, b = self.req(
+            "POST",
+            "/acceptances",
+            body={
+                "deployment_id": "d1",
+                "advisory_id": "A1",
+                "until": 6,
+                "day": 6,
+            },
+            token="team-one",
+        )
+        self.assertEqual((s, b["acceptance"]["until"]), (201, 6))
+        s, doc = self.req("GET", "/_test/export")
+        self.assertEqual(s, 200)
+        self.h.reset()
+        s, b = self.req("POST", "/_test/import", body=doc)
+        self.assertEqual((s, b), (204, None))
+
+    def test_known_via_excludes_late_scan(self):
+        self.h.reset()
+        for name, requires in [("lib", []), ("app", [{"package": "lib", "range": {"introduced": "1.0.0", "fixed": None}}])]:
+            s, b = self.req(
+                "POST",
+                "/releases",
+                body={
+                    "ecosystem": "wren",
+                    "package": name,
+                    "version": "1.0.0",
+                    "day": 0,
+                    "requires": requires,
+                },
+                token="feed-one",
+            )
+            self.assertEqual(s, 201, b)
+        s, b = self.req(
+            "POST",
+            "/advisories",
+            body={
+                "advisory_id": "A-VIA",
+                "ecosystem": "wren",
+                "package": "lib",
+                "ranges": [{"introduced": "1.0.0", "fixed": None}],
+                "severity": 70,
+                "likelihood": 100,
+                "day": 1,
+            },
+            token="feed-one",
+        )
+        self.assertEqual(s, 201, b)
+        body = {
+            "day": 5,
+            "packages": [
+                {"ecosystem": "wren", "package": "app", "version": "1.0.0"},
+                {"ecosystem": "wren", "package": "lib", "version": "1.0.0"},
+            ],
+        }
+        s, b = self.req("POST", "/deployments/d1/scans", body=body, token="scan-one")
+        self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/deployments/d1/changes", body={"day": 15, "criticality": 3}, token="ops-one")
+        self.assertEqual(s, 200, b)
+        s, b = self.req(
+            "POST",
+            "/deployments/d1/scans",
+            body={
+                "day": 6,
+                "packages": [{"ecosystem": "wren", "package": "lib", "version": "1.0.0"}],
+            },
+            token="scan-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.exposures("?as_of=10")
+        self.assertEqual((s, b["exposures"][0]["via"]), (200, ["lib"]))
+        s, b = self.exposures("?as_of=10&known=12")
+        self.assertEqual((s, b["exposures"][0]["via"]), (200, ["app"]))
+
+    def test_yank_invalidates_dependency_plan_cache(self):
+        self.h.reset(
+            deployments=[
+                {"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": list(range(7))}
+            ]
+        )
+        for name, version, requires in [
+            ("lib", "1.0.0", []),
+            ("lib", "2.0.0", []),
+            ("app", "1.0.0", [{"package": "lib", "range": {"introduced": "1.0.0", "fixed": None}}]),
+        ]:
+            s, b = self.req(
+                "POST",
+                "/releases",
+                body={
+                    "ecosystem": "wren",
+                    "package": name,
+                    "version": version,
+                    "day": 0,
+                    "requires": requires,
+                },
+                token="feed-one",
+            )
+            self.assertEqual(s, 201, b)
+        s, b = self.req(
+            "POST",
+            "/advisories",
+            body={
+                "advisory_id": "A-YK",
+                "ecosystem": "wren",
+                "package": "lib",
+                "ranges": [{"introduced": "1.0.0", "fixed": "2.0.0"}],
+                "severity": 0,
+                "likelihood": 0,
+                "day": 1,
+            },
+            token="feed-one",
+        )
+        self.assertEqual(s, 201, b)
+        s, b = self.req(
+            "POST",
+            "/deployments/d1/scans",
+            body={
+                "day": 1,
+                "packages": [
+                    {"ecosystem": "wren", "package": "app", "version": "1.0.0"},
+                    {"ecosystem": "wren", "package": "lib", "version": "1.0.0"},
+                ],
+            },
+            token="scan-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/plans", body={"day": 1, "slots": 1})
+        self.assertEqual((s, b["plan"]["upgrades"][0]["version"]), (201, "2.0.0"))
+        s, b = self.req(
+            "POST",
+            "/yanks",
+            body={"ecosystem": "wren", "package": "lib", "version": "2.0.0", "day": 2},
+            token="feed-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/plans", body={"day": 2, "slots": 1})
+        self.assertEqual((s, b["plan"]["upgrades"]), (201, []))
+
+    def test_withdrawn_advisory_does_not_penalize_plan(self):
+        self.h.reset(
+            deployments=[
+                {"deployment_id": "d1", "team_id": "t1", "criticality": 5, "windows": list(range(7))},
+                {"deployment_id": "d2", "team_id": "t1", "criticality": 1, "windows": list(range(7))},
+            ]
+        )
+        for pkg in ("p1", "p2"):
+            self.release(pkg, "1.0.0", 0)
+            self.release(pkg, "2.0.0", 0)
+        advisories = [
+            ("A1", "p1", [{"introduced": "1.0.0", "fixed": "2.0.0"}], 50, 100, 1),
+            ("A2-WD", "p1", [{"introduced": "2.0.0", "fixed": None}], 100, 1000, 1),
+            ("A3-TINY", "p2", [{"introduced": "1.0.0", "fixed": "2.0.0"}], 5, 0, 1),
+        ]
+        for adv_id, pkg, ranges, severity, likelihood, day in advisories:
+            s, b = self.req(
+                "POST",
+                "/advisories",
+                body={
+                    "advisory_id": adv_id,
+                    "package": pkg,
+                    "ranges": ranges,
+                    "severity": severity,
+                    "likelihood": likelihood,
+                    "day": day,
+                },
+                token="feed-one",
+            )
+            self.assertEqual(s, 201, b)
+        s, b = self.req("POST", "/advisories/A2-WD/exploited", body={"day": 1}, token="feed-one")
+        self.assertEqual(s, 200, b)
+        for dep_id, pkg in (("d1", "p1"), ("d2", "p2")):
+            s, b = self.req(
+                "POST",
+                "/deployments/%s/scans" % dep_id,
+                body={"day": 1, "packages": [{"package": pkg, "version": "1.0.0"}]},
+                token="scan-one",
+            )
+            self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/advisories/A2-WD/withdrawal", body={"day": 2}, token="feed-one")
+        self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/plans", body={"day": 2, "slots": 1})
+        self.assertEqual((s, b["plan"]["upgrades"][0]["deployment_id"]), (201, "d1"))
+
+    def test_plan_sequence_reliability_survives_export_import(self):
+        self.h.reset(
+            teams=[
+                {"team_id": "t1", "token": "team-one"},
+                {"team_id": "t2", "token": "team-two"},
+            ],
+            deployments=[
+                {"deployment_id": "d1", "team_id": "t1", "criticality": 4, "windows": list(range(7))},
+                {"deployment_id": "d2", "team_id": "t2", "criticality": 3, "windows": list(range(7))},
+            ],
+        )
+        self.release("libz", "1.0.0", 0)
+        self.release("libz", "1.1.0", 0)
+        self.advisory(day=1, ranges=[{"introduced": "1.0.0", "fixed": "1.1.0"}], severity=80)
+        for dep_id in ("d1", "d2"):
+            s, b = self.req(
+                "POST",
+                "/deployments/%s/scans" % dep_id,
+                body={"day": 1, "packages": [{"package": "libz", "version": "1.0.0"}]},
+                token="scan-one",
+            )
+            self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/plans", body={"day": 1, "slots": 1})
+        self.assertEqual((s, b["plan"]["upgrades"][0]["deployment_id"]), (201, "d1"))
+        # The planned upgrade for team t1 did not take effect: p_hat(t1)=666.
+        s, b = self.scan(2, "1.0.0", dep="d1")
+        self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/plans", body={"day": 3, "slots": 1})
+        self.assertEqual((s, b["plan"]["upgrades"][0]["deployment_id"]), (201, "d2"))
+        s, doc = self.req("GET", "/_test/export")
+        self.assertEqual(s, 200)
+        seqs = [plan["seq"] for plan in doc["data"]["plans"]]
+        self.assertEqual(len(seqs), 2)
+        self.assertTrue(all(seq > 0 for seq in seqs))
+        self.assertEqual(seqs, sorted(seqs))
+        before = copy.deepcopy(doc["data"])
+        self.h.reset()
+        s, b = self.req("POST", "/_test/import", body=doc)
+        self.assertEqual((s, b), (204, None))
+        s, doc2 = self.req("GET", "/_test/export")
+        self.assertEqual(doc2["data"], before)
+        self.assertEqual(
+            self.h.service._team_reliability(self.h.store.conn, 4),
+            {"t1": 666, "t2": 666},
+        )
+        s, b = self.req("POST", "/plans", body={"day": 4, "slots": 1})
+        self.assertEqual((s, b["plan"]["upgrades"][0]["deployment_id"]), (201, "d1"))
+
     def test_policy_excludes_plan_day_acceptance(self):
         self.assertEqual(self.scan(5)[0], 200)
         self.assertEqual(self.advisory(6)[0], 201)

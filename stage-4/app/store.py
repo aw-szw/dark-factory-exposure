@@ -94,7 +94,8 @@ CREATE INDEX IF NOT EXISTS idx_exposure_deployment
 CREATE TABLE IF NOT EXISTS plans (
     day INTEGER PRIMARY KEY,
     slots INTEGER NOT NULL,
-    upgrades TEXT NOT NULL
+    upgrades TEXT NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS idempotency (
     caller TEXT NOT NULL,
@@ -229,6 +230,7 @@ class Store:
             ("advisories", (("amended_day", "INTEGER"), ("withdrawn_day", "INTEGER"))),
             ("scans", (("seq", "INTEGER NOT NULL DEFAULT 0"), ("accepted_at_high_day", "INTEGER NOT NULL DEFAULT 0"))),
             ("changes", (("seq", "INTEGER NOT NULL DEFAULT 0"), ("accepted_at_high_day", "INTEGER NOT NULL DEFAULT 0"))),
+            ("plans", (("seq", "INTEGER NOT NULL DEFAULT 0"),)),
         ):
             existing = {r[1] for r in self.conn.execute("PRAGMA table_info(" + table + ")").fetchall()}
             for name, decl in columns:

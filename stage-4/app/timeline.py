@@ -410,7 +410,7 @@ def compute_exposures(
     return out
 
 
-def compute_deployment(store, dep_id, as_of):
+def compute_deployment(store, dep_id, as_of, known_cutoff=None):
     conn = store.conn
     has_base = store.has_base()
     base_day = store.base_day()
@@ -463,15 +463,24 @@ def compute_deployment(store, dep_id, as_of):
         }
     events = []
     for r in conn.execute(
-        "SELECT day, seq, packages FROM scans WHERE deployment_id = ?", (dep_id,)
-    ).fetchall():
-        if r["seq"] > base_seq and r["day"] <= as_of:
-            events.append((r["day"], r["seq"], "scan", r))
-    for r in conn.execute(
-        "SELECT day, seq, criticality, windows FROM changes WHERE deployment_id = ?",
+        "SELECT day, seq, accepted_at_high_day, packages FROM scans WHERE deployment_id = ?",
         (dep_id,),
     ).fetchall():
-        if r["seq"] > base_seq and r["day"] <= as_of:
+        if (
+            r["seq"] > base_seq
+            and r["day"] <= as_of
+            and _visible(r["accepted_at_high_day"], known_cutoff)
+        ):
+            events.append((r["day"], r["seq"], "scan", r))
+    for r in conn.execute(
+        "SELECT day, seq, accepted_at_high_day, criticality, windows FROM changes WHERE deployment_id = ?",
+        (dep_id,),
+    ).fetchall():
+        if (
+            r["seq"] > base_seq
+            and r["day"] <= as_of
+            and _visible(r["accepted_at_high_day"], known_cutoff)
+        ):
             events.append((r["day"], r["seq"], "change", r))
     events.sort(key=lambda x: (x[0], x[1]))
     for day, seq, kind, ev in events:

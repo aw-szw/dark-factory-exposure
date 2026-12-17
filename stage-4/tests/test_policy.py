@@ -540,6 +540,72 @@ class TestCandidatePolicy(unittest.TestCase):
         self.assertEqual(candidate_policy(ctx), [])
         self.assertEqual(reference_policy(ctx), [])
 
+    def test_wildcard_and_strict_incoming_requirement_closure(self):
+        ec = "wren"
+        wild = [None, None]
+        lib_b_high = [("2.1.0", None)]
+        app_new = [
+            ("lib-b", [("2.0.0", None)]),
+            ("lib-c", [("2.0.0", None)]),
+        ]
+        releases = {
+            ("wren", "lib-b"): release_list(ec, ["1.0.0", "2.0.0", "2.1.0"]),
+            ("wren", "lib-c"): release_list(ec, ["1.0.0", "2.0.0"]),
+            ("wren", "app-a"): release_list(ec, ["1.0.0", "2.0.0"]),
+        }
+        deployments = {
+            "d1": {
+                "criticality": 5,
+                "windows": list(range(7)),
+                "packages": {
+                    ("wren", "app-a"): "1.0.0",
+                    ("wren", "lib-b"): "1.0.0",
+                    ("wren", "lib-c"): "1.0.0",
+                },
+            }
+        }
+        advisories = {
+            "A-WILD": adv(
+                "A-WILD",
+                ec,
+                "app-a",
+                [("1.0.0", "2.0.0")],
+                severity=95,
+                likelihood=500,
+            )
+        }
+        exposures = [exp("d1", "A-WILD", ec, "app-a", "1.0.0", 1, 31)]
+        requires = {
+            (ec, "lib-c", vk(ec, "2.0.0")): (
+                ("lib-b", ranges(ec, lib_b_high)),
+            ),
+            (ec, "app-a", vk(ec, "1.0.0")): (
+                ("lib-b", [tuple(None if x is None else vk(ec, x) for x in wild)]),
+            ),
+            (ec, "app-a", vk(ec, "2.0.0")): tuple(
+                (name, ranges(ec, pairs)) for name, pairs in app_new
+            ),
+        }
+        ctx = PlanningContext(
+            1,
+            3,
+            deployments,
+            releases,
+            advisories,
+            exposures,
+            requires=requires,
+        )
+        upgrades = candidate_policy(ctx)
+        got = {(u["ecosystem"], u["package"]): u["version"] for u in upgrades}
+        self.assertEqual(
+            got,
+            {
+                ("wren", "app-a"): "2.0.0",
+                ("wren", "lib-b"): "2.1.0",
+                ("wren", "lib-c"): "2.0.0",
+            },
+        )
+
     def test_random_contexts_invariants_and_determinism(self):
         rng = random.Random(20261218)
         catalog = {

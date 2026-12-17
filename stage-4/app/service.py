@@ -104,6 +104,7 @@ class Service:
                     if self._dep_model is not None:
                         if (
                             clean.startswith("/releases")
+                            or clean.startswith("/yanks")
                             or clean.startswith("/_test/")
                         ):
                             self._dep_model = None
@@ -1115,9 +1116,10 @@ class Service:
                 return 409, err_body("already_planned", "plan already exists for day")
             ctx = self._build_plan_context(conn, day, slots)
             upgrades = candidate_policy(ctx)
+            plan_seq = self.store.next_event_seq()
             conn.execute(
-                "INSERT INTO plans(day, slots, upgrades) VALUES (?,?,?)",
-                (day, slots, canonical_json(upgrades)),
+                "INSERT INTO plans(day, slots, upgrades, seq) VALUES (?,?,?,?)",
+                (day, slots, canonical_json(upgrades), plan_seq),
             )
             return 201, {"plan": {"day": day, "slots": slots, "upgrades": upgrades}}
 
@@ -1126,13 +1128,17 @@ class Service:
     # ------------------------------------------------------------------
     # Planning context
     # ------------------------------------------------------------------
-    def _team_reliability(self, conn):
+    def _team_reliability(self, conn, current_day):
         scans_by_dep = {}
         for r in conn.execute(
-            "SELECT deployment_id, day, packages FROM scans ORDER BY day, seq, id"
+            "SELECT deployment_id, day, seq, packages FROM scans ORDER BY day, seq, id"
         ).fetchall():
             scans_by_dep.setdefault(r["deployment_id"], []).append(
-                (r["day"], _packages_map(json.loads(r["packages"])))
+                (
+                    r["day"],
+                    r["seq"],
+                    _packages_map(json.loads(r["packages"])),
+                )
             )
         dep_team = {
             r[0]: r[1]
@@ -1140,39 +1146,61 @@ class Service:
                 "SELECT deployment_id, team_id FROM deployments"
             ).fetchall()
         }
-        totals = {}
-        successes = {}
-        for plan in conn.execute("SELECT day, upgrades FROM plans").fetchall():
+        groups = {}
+        plan_rows = conn.execute(
+            "SELECT day, seq, upgrades FROM plans ORDER BY day, seq"
+        ).fetchall()
+        for plan in plan_rows:
             plan_day = plan["day"]
+            plan_seq = plan["seq"]
             for upg in json.loads(plan["upgrades"]):
                 dep_id = upg["deployment_id"]
                 team_id = dep_team.get(dep_id)
                 if team_id is None:
                     continue
-                found = None
-                for scan_day, pkg_map in scans_by_dep.get(dep_id, ()):
-                    if scan_day > plan_day:
-                        found = pkg_map
-                        break
-                if found is None:
-                    continue
-                actual = found.get((upg["ecosystem"], upg["package"]))
-                target_vt = try_version_key(upg["ecosystem"], upg["version"])
-                actual_vt = (
-                    None
-                    if actual is None
-                    else try_version_key(upg["ecosystem"], actual)
+                eco = upg["ecosystem"]
+                pkg = upg["package"]
+                target_vt = try_version_key(eco, upg["version"])
+                key = (dep_id, eco, pkg)
+                groups.setdefault(key, []).append(
+                    (plan_day, plan_seq, team_id, target_vt)
                 )
+        totals = {}
+        successes = {}
+        for (dep_id, eco, pkg), items in groups.items():
+            items.sort(key=lambda item: (item[0], item[1]))
+            scans = scans_by_dep.get(dep_id, ())
+            for idx, (plan_day, plan_seq, team_id, target_vt) in enumerate(items):
+                if plan_day >= current_day:
+                    continue
+                next_key = None
+                if idx + 1 < len(items):
+                    next_key = (items[idx + 1][0], items[idx + 1][1])
+                success = False
+                for scan_day, scan_seq, pkg_map in scans:
+                    scan_key = (scan_day, scan_seq)
+                    if scan_key <= (plan_day, plan_seq):
+                        continue
+                    if next_key is not None and scan_key >= next_key:
+                        break
+                    if (eco, pkg) not in pkg_map:
+                        success = True
+                        break
+                    actual_vt = try_version_key(eco, pkg_map[(eco, pkg)])
+                    if (
+                        target_vt is not None
+                        and actual_vt is not None
+                        and actual_vt >= target_vt
+                    ):
+                        success = True
+                        break
                 totals[team_id] = totals.get(team_id, 0) + 1
-                if target_vt is not None and actual_vt is not None and actual_vt >= target_vt:
+                if success:
                     successes[team_id] = successes.get(team_id, 0) + 1
         out = {}
         for team_id, total in totals.items():
             success = successes.get(team_id, 0)
-            rate = (success + 1.0) / (total + 2.0)
-            if rate < 0.1:
-                rate = 0.1
-            out[team_id] = rate
+            out[team_id] = max(100, ((success + 2) * 1000) // (total + 2))
         return out
 
     def _build_plan_context(self, conn, day, slots):
@@ -1186,7 +1214,7 @@ class Service:
         )
         if slots <= 0 or not open_exposures:
             return PlanningContext(day, slots, {}, {}, {}, [])
-        reliability = self._team_reliability(conn)
+        reliability = self._team_reliability(conn, day)
 
         static = self._plan_static
         if static is None:
@@ -1251,7 +1279,9 @@ class Service:
                 all_releases[key].sort(key=lambda item: item[0])
 
             all_advisories = {}
-            adv_rows = conn.execute("SELECT * FROM advisories").fetchall()
+            adv_rows = conn.execute(
+                "SELECT * FROM advisories WHERE withdrawn_day IS NULL"
+            ).fetchall()
             for r in adv_rows:
                 all_advisories[r["advisory_id"]] = {
                     "advisory_id": r["advisory_id"],
@@ -1296,7 +1326,7 @@ class Service:
                 "packages": base["packages"],
                 "freezes": base["freezes"],
                 "frozen": frozen,
-                "reliability": reliability.get(base["team_id"], 1.0),
+                "reliability": reliability.get(base["team_id"], 1000),
             }
         needed_set = set()
         for d in deployments.values():
@@ -1459,7 +1489,9 @@ class Service:
             for e in filtered:
                 dep_id = e["deployment_id"]
                 if dep_id not in pkg_cache:
-                    state = compute_deployment(self.store, dep_id, eval_day)
+                    state = compute_deployment(
+                        self.store, dep_id, eval_day, known_cutoff=known
+                    )
                     if state is None:
                         pkg_cache[dep_id] = []
                     else:
@@ -1726,9 +1758,14 @@ class Service:
                 ).fetchall()
             ],
             "plans": [
-                {"day": r["day"], "slots": r["slots"], "upgrades": json.loads(r["upgrades"])}
+                {
+                    "day": r["day"],
+                    "slots": r["slots"],
+                    "upgrades": json.loads(r["upgrades"]),
+                    "seq": r["seq"],
+                }
                 for r in conn.execute(
-                    "SELECT day, slots, upgrades FROM plans ORDER BY day"
+                    "SELECT day, slots, upgrades, seq FROM plans ORDER BY day"
                 ).fetchall()
             ],
             "freezes": [
@@ -2000,8 +2037,13 @@ class Service:
                 )
             for plan in normalized["plans"]:
                 conn.execute(
-                    "INSERT INTO plans(day, slots, upgrades) VALUES (?,?,?)",
-                    (plan["day"], plan["slots"], canonical_json(plan["upgrades"])),
+                    "INSERT INTO plans(day, slots, upgrades, seq) VALUES (?,?,?,?)",
+                    (
+                        plan["day"],
+                        plan["slots"],
+                        canonical_json(plan["upgrades"]),
+                        plan["seq"],
+                    ),
                 )
             for rec in normalized["idempotency"]:
                 conn.execute(
@@ -3031,7 +3073,7 @@ class Service:
                 start = validate_day(item["from"])
                 until = validate_day(item["until"])
                 day = validate_day(item["day"])
-                if start != day or until <= start:
+                if start != day or until < start:
                     raise validation_error("invalid acceptance bounds")
                 seq = item["seq"]
                 if not is_int(seq) or seq < 0 or seq > event_seq:
@@ -3057,9 +3099,17 @@ class Service:
 
         plans = []
         for item in list_of("plans"):
-            check_object(item, ["day", "slots", "upgrades"])
+            check_object(item, ["day", "slots", "upgrades"], ["seq"])
             validate_day(item["day"])
             validate_bool_int(item["slots"], 0, 1000, "slots")
+            plan_seq = item.get("seq", 0)
+            if stage == 4:
+                if (
+                    not is_int(plan_seq)
+                    or plan_seq < 0
+                    or plan_seq > event_seq
+                ):
+                    raise validation_error("invalid plan seq")
             if not isinstance(item["upgrades"], list):
                 raise validation_error("invalid upgrades")
             upgrades = []
@@ -3086,6 +3136,7 @@ class Service:
                     "day": item["day"],
                     "slots": item["slots"],
                     "upgrades": upgrades,
+                    "seq": plan_seq,
                 }
             )
         norm["plans"] = plans
