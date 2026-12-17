@@ -223,8 +223,8 @@
 
 - **Specification**: `E:\DarkFactory-Refs\starfield-buildathon-2026\challenges\exposure\spec\stage-3.md` (extending `stage-1.md` and `stage-2.md`)
 - **Deliverable Folder**: `E:\DarkFactory\stage-3` (copied forward from frozen `stage-2/`, self-contained with source, tests, `Dockerfile`, `RUN.md`; NEVER modify `stage-1/` or `stage-2/`)
-- **Attempt**: 1 of 3
-- **Status**: Active (In Progress)
+- **Attempt**: 3 of 3 (Final Attempt)
+- **Status**: Active (In Progress — Revised Repair)
 - **Inherited Behavior**: All Stage 1 (`S1-01`..`S1-20`) and Stage 2 (`S2-01`..`S2-16`, dashboard contract §2.3) requirements and invariants (`INV-1`..`INV-7`) continue to apply, extended with release dependency requirements, top-level exposure provenance (`via`), dependency-consistent multi-upgrade planning (updated Rules 3 & 4), historical point-in-time reads (`as_of`), and Stage-2 -> Stage-3 upgrade compatibility.
 - **Changes**:
   1. Release dependency declarations (`requires`: 0..10 same-ecosystem `(package, range)` constraints on `POST /releases`, always returned as `requires: [...]`).
@@ -321,4 +321,17 @@
 6. **Temporal storage efficiency**: Use effective-day / interval tables (`deployment_history`, `exposure_history`) updated in-place on same-day mutations so `as_of` queries run in indexed time without replaying the entire event log.
 
 ## 3.8 Stage 3 Verification & Attempt History
-- **Attempt 1 of 3**: Dispatched (Prepare to Factory2 Verifier; Build to Factory2 Builder).
+- **Attempt 1 of 3 — REJECTED** (Commit `547b737d4dd45a4bd2b1aed55b7dc080ee2a2851`, Tree `05c316e5ab3792e4a1c4b11bb66b120da8d988f8`, authored by `Factory2 Builder`):
+  - **Blocking Defect (`S3-14`, inherited `S1-19`, §3.4 Selection Gate)**: On a max-scale banded-dependency fleet (20 teams, 300 deployments, 100 packages across 4 ecosystems, 3,000 releases with banded `requires`, 600 advisories, 30 packages/deployment = 15 pairs, `slots=1000`), `POST /plans` inside the 2-CPU/3-GiB container took `2,203.44–2,306.46 ms`, exceeding both the `500 ms` gate and `1,000 ms` spec timeout.
+  - **Passed on Attempt 1**: `90/90` unit tests, supplied isolated Stage 3 harness (`stage 1` `8/8`, `stage 2` `12/12`, `stage 3` `6/6`, no overshoot), `7/7` independent functional suites (`S3-01`..`S3-10`, `INV-1`..`INV-7`), real Stage-2 (`85a9955`) -> Stage-3 upgrade, Playwright UI audit (`1280×800` & `390×844`), 50-way concurrency (`27.99 ms`), `SIGKILL` durability (`0.403 s`), `3/3` planted mutation detection, unseen 4-quarter paired benchmark (`4/4` wins, `-79.527%` total loss).
+  - **Action**: Advanced Stage 3 to Attempt 2 of 3; dispatched performance repair to Factory2 Builder.
+- **Attempt 2 of 3 — REJECTED** (Submitted Commit `6d8b562958c7ffd4687d4fa1fda07177b62386e8`, Stage-3 Tree `332f694191d4da3df99e80a633b2cc572793b600`, `stage-3/app` Tree `7579998bbf08c3743f2e9f835110b15c27e2f8a2`; later test-only commit `3f0c4c471e8614a3e2abff47c10bf42e0cff6bb5` landed during active verification):
+  - **Resolved**: `S3-14` max-scale banded-dependency `POST /plans` dropped from `2,306.46 ms` to **`316.81 ms` peak / `249.05 ms` avg** in the 2-CPU/3-GiB container; all supplied isolated harness, functional, Stage-2 upgrade, Playwright UI, 50-way concurrency (`23.59 ms`), `SIGKILL` durability (`0.426 s`), `_plan_static` cache invalidation (`7/7`), and unseen 4-quarter paired benchmark (`4/4` wins, `-79.527%` total loss) checks passed.
+  - **Blocking Defects Introduced in `stage-3/app/policy.py` (`solve_closure` `seen_cand`)**:
+    1. **Defect 1 (`S3-04` / `S3-05` / `INV-4`)**: `seen_cand` deduplicated by `sig = (rq, incoming_sig)` without `add_cost` and before checking `cost + add_cost > remaining`, allowing an unpaid (`add_cost=1`) or over-budget release to suppress a 0-cost already-paid shared-slot release (`add_cost=0`), leaving an open exposure unclosed when slots remained (`used_slots = 1 < 2`).
+    2. **Defect 2 (`S3-04` / `INV-4`)**: `incoming_sig` only inspected `rev_cur.get(viol, ())` (currently running versions), omitting incoming requirements targeting `viol` from future candidate releases of other packages in `cur` (e.g., diamonds where `lib-c@2.0.0` requires `lib-b >= 2.1.0` while `lib-c@1.0.0` has `requires = []`), causing `lib-b@2.0.0` to suppress `lib-b@2.1.0` and return 0 upgrades instead of the valid 3-package closure.
+  - **Secondary Cache-Soundness Issues to Fix**:
+    3. `solve_cached` cached capped (`node_limit`) `None` results under `ck`, suppressing larger `node_limit=20000` searches in `find_safety_move`.
+    4. `eval_cache` keyed multi-package closure `unit_sum` only on root `id(state)` rather than all co-upgraded packages' exposure states.
+  - **Action**: Revised approach for **Attempt 3 of 3 (Final Attempt)**: replace ad-hoc `seen_cand` with mathematically sound precomputed per-package `all_incoming_ranges` bitmasks (covering current + all candidate releases of other packages in `cur`) + post-budget `seen_cost` minimum-`add_cost` tracking; cache only exhaustive (non-`node_limit`-capped) results in `dm.closure_cache`; restrict `eval_cache` to single-package closures (or include all co-upgraded packages' state IDs); add unit/regression tests for all 4 defects; maintain strict repository freeze during active verification.
+- **Attempt 3 of 3 (Final Attempt)**: Dispatched (Revised Repair to Factory2 Builder).
