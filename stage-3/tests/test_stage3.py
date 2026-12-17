@@ -1,12 +1,13 @@
 import copy
 import hashlib
 import json
+import time
 import unittest
 
 from helpers import Harness
-from app.policy import PlanningContext, candidate_policy, reference_policy
+from app.policy import PlanningContext, candidate_policy, reference_policy, sla_days
 from app.validation import canonical_json
-from app.versions import version_key
+from app.versions import ECOSYSTEMS, version_key
 
 
 def vk(v):
@@ -44,6 +45,161 @@ class Stage3Case(unittest.TestCase):
         if requires is not None:
             body["requires"] = requires
         return self.req("POST", "/releases", body=body, token="feed-one")
+
+
+def _banded_version(eco, index):
+    if eco in ("plain", "wren"):
+        return "1.%d.0" % index
+    if eco == "heron":
+        return "1.%d" % index
+    return "1.%d-0" % index
+
+
+def build_banded_max_scale_doc():
+    teams = [{"team_id": "team-%02d" % i} for i in range(20)]
+    tokens = [
+        {"token": "ops-one", "caller": "ops", "current": True, "day": 0},
+        {"token": "feed-one", "caller": "feed", "current": True, "day": 0},
+        {"token": "scan-one", "caller": "scanner", "current": True, "day": 0},
+    ]
+    packages = []
+    releases = []
+    releases_by_key = {}
+    advisories = []
+    advisories_by_pkg = {}
+    for ei, eco in enumerate(ECOSYSTEMS):
+        for pi in range(25):
+            pkg = "pkg-%d-%02d" % (ei, pi)
+            packages.append((eco, pkg))
+            for vi in range(30):
+                ver = _banded_version(eco, vi)
+                reqs = []
+                if pi >= 10:
+                    target = "pkg-%d-%02d" % (ei, pi - 10)
+                    bound = _banded_version(eco, 15)
+                    if vi < 15:
+                        reqs.append({"package": target, "range": {"introduced": None, "fixed": bound}})
+                    else:
+                        reqs.append({"package": target, "range": {"introduced": bound, "fixed": None}})
+                releases.append(
+                    {
+                        "ecosystem": eco,
+                        "package": pkg,
+                        "version": ver,
+                        "day": 0,
+                        "yanked_day": None,
+                        "requires": reqs,
+                    }
+                )
+                releases_by_key[(eco, pkg, ver)] = reqs
+    for idx, (eco, pkg) in enumerate(packages):
+        advisories_by_pkg[(eco, pkg)] = []
+        for ai in range(6):
+            hi = _banded_version(eco, 10 + ai * 2)
+            severity = 30 + ((idx + ai) % 7) * 11
+            commitment = 2 + sla_days(severity)
+            aid = "MADV-%03d-%d" % (idx, ai)
+            advisories.append(
+                {
+                    "advisory_id": aid,
+                    "ecosystem": eco,
+                    "package": pkg,
+                    "ranges": [{"introduced": None, "fixed": hi}],
+                    "severity": severity,
+                    "likelihood": 100 + ((idx * 37 + ai * 19) % 800),
+                    "published_day": 1,
+                    "exploited_day": 20 if idx == 0 and ai == 0 else None,
+                }
+            )
+            advisories_by_pkg[(eco, pkg)].append((aid, commitment))
+    deployments = []
+    history = []
+    exposures = []
+    history_rows = []
+    exposure_versions = []
+    exp_id = 0
+    for di in range(300):
+        dep_id = "dep-%03d" % di
+        base_eco = di % 4
+        chosen = set()
+        dep_packages = []
+        for k in range(15):
+            eco = ECOSYSTEMS[(base_eco + (k // 5)) % 4]
+            ei = ECOSYSTEMS.index(eco)
+            leaf_idx = (di + k) % 10
+            for p_i in (leaf_idx, leaf_idx + 10):
+                pk = (eco, "pkg-%d-%02d" % (ei, p_i))
+                if pk not in chosen:
+                    chosen.add(pk)
+                    dep_packages.append(
+                        {"ecosystem": eco, "package": pk[1], "version": _banded_version(eco, 0)}
+                    )
+        dep_packages.sort(key=lambda item: (item["ecosystem"], item["package"]))
+        crit = 5 if di == 0 else (di % 5) + 1
+        dep = {
+            "deployment_id": dep_id,
+            "team_id": "team-%02d" % (di % 20),
+            "criticality": crit,
+            "windows": [0, 1, 2, 3, 4, 5, 6],
+            "packages": dep_packages,
+            "last_scan_day": 2,
+        }
+        deployments.append(dep)
+        history_rows.append(
+            {
+                "deployment_id": dep_id,
+                "effective_day": 20,
+                "criticality": crit,
+                "windows": [0, 1, 2, 3, 4, 5, 6],
+                "packages": copy.deepcopy(dep_packages),
+                "last_scan_day": 2,
+            }
+        )
+        for pkg in dep_packages:
+            eco = pkg["ecosystem"]
+            key = (eco, pkg["package"])
+            for aid, commitment in advisories_by_pkg[key]:
+                exp_id += 1
+                exposures.append(
+                    {
+                        "id": exp_id,
+                        "deployment_id": dep_id,
+                        "advisory_id": aid,
+                        "ecosystem": eco,
+                        "package": pkg["package"],
+                        "version": pkg["version"],
+                        "opened_day": 2,
+                        "fix_by": commitment,
+                        "closed_day": None,
+                    }
+                )
+                exposure_versions.append(
+                    {"exposure_id": exp_id, "effective_day": 20, "version": pkg["version"]}
+                )
+    data = {
+        "highest_day": 20,
+        "min_as_of": 20,
+        "teams": teams,
+        "tokens": tokens,
+        "deployments": deployments,
+        "releases": releases,
+        "advisories": advisories,
+        "scans": [],
+        "changes": [],
+        "exposures": exposures,
+        "plans": [],
+        "freezes": [],
+        "idempotency": [],
+        "deployment_history": history_rows,
+        "exposure_versions": exposure_versions,
+    }
+    doc = {
+        "format": "exposure-stage3-export",
+        "version": 3,
+        "checksum": hashlib.sha256(canonical_json(data).encode("utf-8")).hexdigest(),
+        "data": data,
+    }
+    return doc, releases_by_key
 
 
 class TestRequiresAndVia(Stage3Case):
@@ -746,6 +902,69 @@ class TestAsOfAndTransfer(Stage3Case):
         tampered["data"]["deployment_history"][0]["criticality"] = 2
         s, b = self.req("POST", "/_test/import", body=tampered, token="ops-one")
         self.assertEqual(s, 422)
+
+
+class TestBandedMaxScale(Stage3Case):
+    def _assert_plan_rules(self, upgrades, base, releases_by_key):
+        plain_slots = 0
+        shared_slots = set()
+        seen = set()
+        by_dep = {}
+        for u in upgrades:
+            dep_id = u["deployment_id"]
+            eco = u["ecosystem"]
+            pkg = u["package"]
+            ver = u["version"]
+            key = (dep_id, eco, pkg)
+            self.assertNotIn(key, seen)
+            seen.add(key)
+            self.assertIn((eco, pkg, ver), releases_by_key)
+            old = base[dep_id][(eco, pkg)]
+            self.assertGreater(version_key(eco, ver), version_key(eco, old))
+            if eco == "plain":
+                plain_slots += 1
+            else:
+                shared_slots.add((eco, pkg, version_key(eco, ver)))
+            by_dep.setdefault(dep_id, {})[(eco, pkg)] = ver
+        slots_used = plain_slots + len(shared_slots)
+        self.assertLessEqual(slots_used, 1000)
+        self.assertEqual(slots_used, 1000)
+        for dep_id, changes in by_dep.items():
+            state = dict(base[dep_id])
+            state.update(changes)
+            for (eco, pkg), ver in state.items():
+                for req in releases_by_key[(eco, pkg, ver)]:
+                    target = (eco, req["package"])
+                    self.assertIn(target, state)
+                    target_key = version_key(eco, state[target])
+                    rng = req["range"]
+                    if rng["introduced"] is not None:
+                        self.assertGreaterEqual(target_key, version_key(eco, rng["introduced"]))
+                    if rng["fixed"] is not None:
+                        self.assertLess(target_key, version_key(eco, rng["fixed"]))
+
+    def test_banded_max_scale_plans_valid_and_fast(self):
+        doc, releases_by_key = build_banded_max_scale_doc()
+        s, b = self.req("POST", "/_test/import", body=doc, token="ops-one")
+        self.assertEqual((s, b), (204, None))
+        base = {
+            dep["deployment_id"]: {
+                (p["ecosystem"], p["package"]): p["version"] for p in dep["packages"]
+            }
+            for dep in doc["data"]["deployments"]
+        }
+        latencies = []
+        for day in range(21, 26):
+            t0 = time.perf_counter()
+            s, b = self.req(
+                "POST", "/plans", body={"day": day, "slots": 1000}, token="ops-one"
+            )
+            latencies.append((time.perf_counter() - t0) * 1000.0)
+            self.assertEqual(s, 201, b)
+            upgrades = b["plan"]["upgrades"]
+            self.assertTrue(upgrades)
+            self._assert_plan_rules(upgrades, base, releases_by_key)
+        self.assertLess(max(latencies), 500.0, latencies)
 
 
 if __name__ == "__main__":
