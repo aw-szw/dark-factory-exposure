@@ -904,6 +904,171 @@ class TestAsOfAndTransfer(Stage3Case):
         self.assertEqual(s, 422)
 
 
+class TestClosureDedupEdgeCases(Stage3Case):
+    def test_paid_slot_dedup_rule4(self):
+        self.h.reset(
+            teams=[{"team_id": "t1", "token": "team-one"}],
+            deployments=[
+                {"deployment_id": "dep0", "team_id": "t1", "criticality": 5, "windows": [0, 1, 2, 3, 4, 5, 6]},
+                {"deployment_id": "dep1", "team_id": "t1", "criticality": 1, "windows": [0, 1, 2, 3, 4, 5, 6]},
+            ],
+        )
+        for body in [
+            {"ecosystem": "wren", "package": "lib-b", "version": "0.9.0", "day": 0},
+            {"ecosystem": "wren", "package": "lib-b", "version": "1.0.0", "day": 0},
+            {"ecosystem": "wren", "package": "lib-b", "version": "2.0.0", "day": 0},
+            {"ecosystem": "wren", "package": "lib-b", "version": "2.1.0", "day": 0},
+            {
+                "ecosystem": "wren",
+                "package": "app-a",
+                "version": "1.0.0",
+                "day": 0,
+                "requires": [{"package": "lib-b", "range": {"introduced": "0.9.0", "fixed": "2.0.0"}}],
+            },
+            {
+                "ecosystem": "wren",
+                "package": "app-a",
+                "version": "2.0.0",
+                "day": 0,
+                "requires": [{"package": "lib-b", "range": {"introduced": "2.0.0", "fixed": None}}],
+            },
+        ]:
+            s, b = self.req("POST", "/releases", body=body, token="feed-one")
+            self.assertEqual(s, 201, b)
+        for body in [
+            {
+                "advisory_id": "ADV-B",
+                "ecosystem": "wren",
+                "package": "lib-b",
+                "ranges": [{"introduced": "1.0.0", "fixed": "2.1.0"}],
+                "severity": 100,
+                "likelihood": 100,
+                "day": 1,
+            },
+            {
+                "advisory_id": "ADV-A",
+                "ecosystem": "wren",
+                "package": "app-a",
+                "ranges": [{"introduced": "1.0.0", "fixed": "2.0.0"}],
+                "severity": 10,
+                "likelihood": 10,
+                "day": 1,
+            },
+        ]:
+            s, b = self.req("POST", "/advisories", body=body, token="feed-one")
+            self.assertEqual(s, 201, b)
+        s, b = self.req(
+            "POST",
+            "/deployments/dep0/scans",
+            body={"day": 1, "packages": [{"ecosystem": "wren", "package": "lib-b", "version": "1.0.0"}]},
+            token="scan-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.req(
+            "POST",
+            "/deployments/dep1/scans",
+            body={
+                "day": 1,
+                "packages": [
+                    {"ecosystem": "wren", "package": "app-a", "version": "1.0.0"},
+                    {"ecosystem": "wren", "package": "lib-b", "version": "0.9.0"},
+                ],
+            },
+            token="scan-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/plans", body={"day": 1, "slots": 2}, token="ops-one")
+        self.assertEqual(s, 201, b)
+        got = {
+            (u["deployment_id"], u["ecosystem"], u["package"], u["version"])
+            for u in b["plan"]["upgrades"]
+        }
+        self.assertEqual(
+            got,
+            {
+                ("dep0", "wren", "lib-b", "2.1.0"),
+                ("dep1", "wren", "app-a", "2.0.0"),
+                ("dep1", "wren", "lib-b", "2.1.0"),
+            },
+        )
+
+    def test_diamond_future_incoming_rule4(self):
+        self.h.reset(
+            deployments=[
+                {"deployment_id": "dep0", "team_id": "t1", "criticality": 5, "windows": [0, 1, 2, 3, 4, 5, 6]}
+            ]
+        )
+        for body in [
+            {"ecosystem": "wren", "package": "lib-b", "version": "1.0.0", "day": 0},
+            {"ecosystem": "wren", "package": "lib-b", "version": "2.0.0", "day": 0},
+            {"ecosystem": "wren", "package": "lib-b", "version": "2.1.0", "day": 0},
+            {"ecosystem": "wren", "package": "lib-c", "version": "1.0.0", "day": 0},
+            {
+                "ecosystem": "wren",
+                "package": "lib-c",
+                "version": "2.0.0",
+                "day": 0,
+                "requires": [{"package": "lib-b", "range": {"introduced": "2.1.0", "fixed": None}}],
+            },
+            {"ecosystem": "wren", "package": "app-a", "version": "1.0.0", "day": 0},
+            {
+                "ecosystem": "wren",
+                "package": "app-a",
+                "version": "2.0.0",
+                "day": 0,
+                "requires": [
+                    {"package": "lib-b", "range": {"introduced": "2.0.0", "fixed": None}},
+                    {"package": "lib-c", "range": {"introduced": "2.0.0", "fixed": None}},
+                ],
+            },
+        ]:
+            s, b = self.req("POST", "/releases", body=body, token="feed-one")
+            self.assertEqual(s, 201, b)
+        s, b = self.req(
+            "POST",
+            "/advisories",
+            body={
+                "advisory_id": "ADV-DIA",
+                "ecosystem": "wren",
+                "package": "app-a",
+                "ranges": [{"introduced": "1.0.0", "fixed": "2.0.0"}],
+                "severity": 90,
+                "likelihood": 100,
+                "day": 1,
+            },
+            token="feed-one",
+        )
+        self.assertEqual(s, 201, b)
+        s, b = self.req(
+            "POST",
+            "/deployments/dep0/scans",
+            body={
+                "day": 1,
+                "packages": [
+                    {"ecosystem": "wren", "package": "app-a", "version": "1.0.0"},
+                    {"ecosystem": "wren", "package": "lib-b", "version": "1.0.0"},
+                    {"ecosystem": "wren", "package": "lib-c", "version": "1.0.0"},
+                ],
+            },
+            token="scan-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/plans", body={"day": 1, "slots": 3}, token="ops-one")
+        self.assertEqual(s, 201, b)
+        got = {
+            (u["deployment_id"], u["ecosystem"], u["package"], u["version"])
+            for u in b["plan"]["upgrades"]
+        }
+        self.assertEqual(
+            got,
+            {
+                ("dep0", "wren", "app-a", "2.0.0"),
+                ("dep0", "wren", "lib-b", "2.1.0"),
+                ("dep0", "wren", "lib-c", "2.0.0"),
+            },
+        )
+
+
 class TestBandedMaxScale(Stage3Case):
     def _assert_plan_rules(self, upgrades, base, releases_by_key):
         plain_slots = 0

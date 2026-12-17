@@ -557,6 +557,7 @@ class _DepData:
         "yanked",
         "requires",
         "rev_cur",
+        "incoming_any",
         "cur_names",
         "comp_of",
         "comp_pairs",
@@ -597,6 +598,7 @@ class _DepData:
                 release_keys[key] = keyset
                 candidates[key] = model.candidates(key, cur[key])
             rev_cur = {}
+            incoming_sets = {}
             comp_of = {}
             comp_pairs = {}
             comp_slot_keys = {}
@@ -605,6 +607,13 @@ class _DepData:
                 for p, curv in cur.items():
                     for target, ranges in full_requires.get((p[0], p[1], curv), ()):
                         rev_cur.setdefault((p[0], target), []).append((p, ranges))
+                for p in cur:
+                    eco = p[0]
+                    for vt in release_keys[p]:
+                        for target, ranges in full_requires.get((eco, p[1], vt), ()):
+                            q = (eco, target)
+                            if q in cur:
+                                incoming_sets.setdefault(q, set()).add(ranges)
                 layout_key = tuple(sorted(cur.items()))
                 layout = model.layout_cache.get(layout_key)
                 if layout is None:
@@ -638,6 +647,9 @@ class _DepData:
                         model.layout_cache[layout_key] = layout
                 else:
                     comp_of, comp_pairs, comp_slot_keys = layout
+            incoming_any = {
+                q: tuple(sorted(rs, key=repr)) for q, rs in incoming_sets.items()
+            }
             snap = (
                 cur,
                 cur_names,
@@ -647,6 +659,7 @@ class _DepData:
                 release_keys,
                 candidates,
                 rev_cur,
+                incoming_any,
                 comp_of,
                 comp_pairs,
                 comp_slot_keys,
@@ -662,6 +675,7 @@ class _DepData:
             self.release_keys,
             self.candidates,
             self.rev_cur,
+            self.incoming_any,
             self.comp_of,
             self.comp_pairs,
             self.comp_slot_keys,
@@ -748,6 +762,7 @@ class _DepData:
         nodes = [0]
         reqs = self.reqs
         rev_cur = self.rev_cur
+        incoming_any = self.incoming_any
         candidates = self.candidates
 
         def dfs(assign, new_assign, cost):
@@ -809,8 +824,8 @@ class _DepData:
             if viol in assign:
                 return
             eco = viol[0]
-            rev_in = rev_cur.get(viol, ())
-            seen_cand = set()
+            inc_ranges = incoming_any.get(viol, ())
+            seen_cand = {}
             for vt, _vtext in candidates.get(viol, ()):
                 rq = reqs(viol, vt)
                 ok = True
@@ -835,22 +850,22 @@ class _DepData:
                         break
                 if not ok:
                     continue
-                incoming_sig = ()
-                if rev_in:
-                    incoming_sig = tuple(
-                        True if src in assign else version_in_ranges(vt, ranges)
-                        for src, ranges in rev_in
-                    )
-                sig = (rq, incoming_sig)
-                if sig in seen_cand:
-                    continue
-                seen_cand.add(sig)
                 if eco == "plain":
                     add_cost = 1
                 else:
                     add_cost = 0 if (eco, viol[1], vt) in paid_slots else 1
                 if cost + add_cost > remaining:
                     continue
+                incoming_sig = (
+                    tuple(version_in_ranges(vt, ranges) for ranges in inc_ranges)
+                    if inc_ranges
+                    else ()
+                )
+                sig = (rq, incoming_sig)
+                prev = seen_cand.get(sig)
+                if prev is not None and prev <= add_cost:
+                    continue
+                seen_cand[sig] = add_cost
                 assign[viol] = vt
                 new_assign[viol] = vt
                 dfs(assign, new_assign, cost + add_cost)
@@ -1246,6 +1261,7 @@ def _candidate_deps(ctx):
     used_slots = 0
     result = []
     eval_cache = {}
+    eval_closure_cache = {}
 
     def get_root_options(dep_id, eco, pkg, state):
         if state.root_options is not None:
@@ -1316,7 +1332,7 @@ def _candidate_deps(ctx):
             cached = data.solve_closure(
                 base_comp, {pair: vt}, paid_slots, 10**9, node_limit=node_limit
             )
-            if len(dm.closure_cache) < 100000:
+            if cached is not None and len(dm.closure_cache) < 100000:
                 dm.closure_cache[ck] = cached
         if cached is None:
             return None
@@ -1327,6 +1343,21 @@ def _candidate_deps(ctx):
             assign, {pair: vt}, paid_slots, remaining, node_limit=node_limit
         )
 
+    def closure_unit_sum(closure, dep_id, pair, state):
+        total = 0
+        for (peco, ppkg), pv in closure.items():
+            if (peco, ppkg) == pair:
+                st = state
+            else:
+                st = get_state(dep_id, peco, ppkg)
+            if st is None:
+                return None
+            jj = st.pdata.rel_index.get(pv)
+            if jj is None or st.pdata.yanked[jj]:
+                return None
+            total += st.value_unit(jj)
+        return total
+
     def eval_root(dep_id, eco, pkg, vt, vtext, state):
         data = dm.cache[dep_id]
         pair = (eco, pkg)
@@ -1334,12 +1365,26 @@ def _candidate_deps(ctx):
         if pair in assign or pair not in data.cur:
             return None
         ek = None
+        remaining = slots - used_slots
         if not assign and not paid_slots:
             ek = (data.snap_key, pair, vt, id(state))
             cached = eval_cache.get(ek)
             if cached is not None:
-                closure, unit_sum = cached
-                return closure, state.crit * unit_sum
+                closure, unit_sum, cached_cost = cached
+                if cached_cost <= remaining:
+                    return closure, state.crit * unit_sum
+            ck_eval = (data.snap_key, pair, vt)
+            cached_closure = eval_closure_cache.get(ck_eval)
+            if cached_closure is not None:
+                closure, cached_cost = cached_closure
+                if cached_cost <= remaining:
+                    unit_sum = closure_unit_sum(closure, dep_id, pair, state)
+                    if unit_sum is None:
+                        return None
+                    value = state.crit * unit_sum
+                    if value <= 0:
+                        return None
+                    return closure, value
         for target, _ranges in data.reqs(pair, vt):
             if (eco, target) not in data.cur:
                 return None
@@ -1352,32 +1397,27 @@ def _candidate_deps(ctx):
             if j is None:
                 return None
             closure = {pair: vt}
+            cost = 1
             unit_sum = state.value_unit(j)
             value = state.crit * unit_sum
         else:
             sol = solve_cached(
-                dep_id, data, assign, pair, vt, slots - used_slots
+                dep_id, data, assign, pair, vt, remaining
             )
             if sol is None:
                 return None
-            closure, _cost0 = sol
-            unit_sum = 0
-            for (peco, ppkg), pv in closure.items():
-                if (peco, ppkg) == pair:
-                    st = state
-                else:
-                    st = get_state(dep_id, peco, ppkg)
-                if st is None:
-                    return None
-                jj = st.pdata.rel_index.get(pv)
-                if jj is None or st.pdata.yanked[jj]:
-                    return None
-                unit_sum += st.value_unit(jj)
+            closure, cost = sol
+            unit_sum = closure_unit_sum(closure, dep_id, pair, state)
+            if unit_sum is None:
+                return None
             value = state.crit * unit_sum
         if value <= 0:
             return None
         if ek is not None:
-            eval_cache[ek] = (closure, unit_sum)
+            if len(closure) == 1:
+                eval_cache[ek] = (closure, unit_sum, cost)
+            if len(eval_closure_cache) < 100000:
+                eval_closure_cache[(data.snap_key, pair, vt)] = (closure, cost)
         return closure, value
 
     class _MoveEntry:
