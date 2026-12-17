@@ -74,13 +74,17 @@ class Service:
     def __init__(self, store):
         self.store = store
         self.lock = threading.RLock()
+        self._plan_static = None
 
     def handle(self, method, path, headers, query_string, raw_body):
         with self.lock:
             try:
-                return self._dispatch(method, path, headers, query_string, raw_body)
+                result = self._dispatch(method, path, headers, query_string, raw_body)
             except ApiError as exc:
-                return exc.status, exc.body()
+                result = exc.status, exc.body()
+            if method != "GET" and path.rstrip("/") != "/plans":
+                self._plan_static = None
+            return result
 
     # ------------------------------------------------------------------
     # Dispatch and shared checks
@@ -888,106 +892,143 @@ class Service:
     # Planning context
     # ------------------------------------------------------------------
     def _build_plan_context(self, conn, day, slots):
-        exposure_rows = conn.execute(
-            "SELECT deployment_id, advisory_id, ecosystem, package, fix_by "
-            "FROM exposures WHERE closed_day IS NULL ORDER BY deployment_id, advisory_id"
-        ).fetchall()
-        if slots <= 0 or not exposure_rows:
-            return PlanningContext(day, slots, {}, {}, {}, [])
+        static = self._plan_static
+        if static is None:
+            exposure_rows = conn.execute(
+                "SELECT deployment_id, advisory_id, ecosystem, package, fix_by "
+                "FROM exposures WHERE closed_day IS NULL ORDER BY deployment_id, advisory_id"
+            ).fetchall()
+            if slots <= 0 or not exposure_rows:
+                return PlanningContext(day, slots, {}, {}, {}, [])
+        else:
+            exposure_rows = static[5]
+            if slots <= 0 or not exposure_rows:
+                return PlanningContext(day, slots, {}, {}, {}, [])
 
         open_exposures = exposure_rows
         needed_deps = sorted({e["deployment_id"] for e in open_exposures})
 
-        deployments = {}
-        dep_rows = conn.execute(
-            "SELECT deployment_id, criticality, windows FROM deployments"
-        ).fetchall()
-        for r in dep_rows:
-            if r["deployment_id"] in needed_deps:
-                deployments[r["deployment_id"]] = {
+        if static is None:
+            all_deployments = {}
+            dep_rows = conn.execute(
+                "SELECT deployment_id, criticality, windows FROM deployments"
+            ).fetchall()
+            for r in dep_rows:
+                all_deployments[r["deployment_id"]] = {
                     "criticality": r["criticality"],
                     "windows": json.loads(r["windows"]),
                     "packages": {},
                     "freezes": [],
-                    "frozen": False,
                 }
-        placements = ",".join("?" for _ in needed_deps)
-        freeze_rows = conn.execute(
-            "SELECT deployment_id, from_day, until_day FROM freezes "
-            "WHERE deployment_id IN (%s) ORDER BY id" % placements,
-            needed_deps,
-        ).fetchall()
-        for r in freeze_rows:
-            dep = deployments.get(r["deployment_id"])
-            if dep is None:
+            freeze_rows = conn.execute(
+                "SELECT deployment_id, from_day, until_day FROM freezes ORDER BY id"
+            ).fetchall()
+            for r in freeze_rows:
+                dep = all_deployments.get(r["deployment_id"])
+                if dep is not None:
+                    dep["freezes"].append((r["from_day"], r["until_day"]))
+            pkg_rows = conn.execute(
+                "SELECT deployment_id, ecosystem, package, version FROM deployment_packages"
+            ).fetchall()
+            for r in pkg_rows:
+                d = all_deployments.get(r["deployment_id"])
+                if d is not None:
+                    d["packages"][(r["ecosystem"], r["package"])] = r["version"]
+
+            all_releases = {}
+            all_yanked = set()
+            all_requires = {}
+            rel_rows = conn.execute(
+                "SELECT ecosystem, package, version, version_key, yanked_day, requires FROM releases"
+            ).fetchall()
+            for r in rel_rows:
+                key = (r["ecosystem"], r["package"])
+                vkey = try_version_key(r["ecosystem"], r["version"])
+                if vkey is None:
+                    continue
+                all_releases.setdefault(key, []).append((vkey, r["version"]))
+                if r["yanked_day"] is not None:
+                    all_yanked.add((r["ecosystem"], r["package"], vkey))
+                raw_reqs = json.loads(r["requires"])
+                parsed_reqs = []
+                for item in raw_reqs:
+                    rng = item["range"]
+                    intro = (
+                        None
+                        if rng["introduced"] is None
+                        else version_key(r["ecosystem"], rng["introduced"])
+                    )
+                    fixed = (
+                        None
+                        if rng["fixed"] is None
+                        else version_key(r["ecosystem"], rng["fixed"])
+                    )
+                    parsed_reqs.append((item["package"], [(intro, fixed)]))
+                all_requires[(r["ecosystem"], r["package"], vkey)] = tuple(parsed_reqs)
+            for key in all_releases:
+                all_releases[key].sort(key=lambda item: item[0])
+
+            all_advisories = {}
+            adv_rows = conn.execute("SELECT * FROM advisories").fetchall()
+            for r in adv_rows:
+                all_advisories[r["advisory_id"]] = {
+                    "advisory_id": r["advisory_id"],
+                    "ecosystem": r["ecosystem"],
+                    "package": r["package"],
+                    "ranges": ranges_from_json(r["ranges"], r["ecosystem"]),
+                    "severity": r["severity"],
+                    "likelihood": r["likelihood"],
+                    "published_day": r["published_day"],
+                    "exploited_day": r["exploited_day"],
+                }
+            static = (
+                all_deployments,
+                all_releases,
+                all_yanked,
+                all_requires,
+                all_advisories,
+                exposure_rows,
+            )
+            self._plan_static = static
+        (
+            all_deployments,
+            all_releases,
+            all_yanked,
+            all_requires,
+            all_advisories,
+            _exposure_rows,
+        ) = static
+
+        deployments = {}
+        for dep_id in needed_deps:
+            base = all_deployments.get(dep_id)
+            if base is None:
                 continue
-            dep["freezes"].append((r["from_day"], r["until_day"]))
-            if r["from_day"] <= day <= r["until_day"]:
-                dep["frozen"] = True
-        pkg_rows = conn.execute(
-            "SELECT deployment_id, ecosystem, package, version FROM deployment_packages "
-            "WHERE deployment_id IN (%s)" % placements,
-            needed_deps,
-        ).fetchall()
-        for r in pkg_rows:
-            d = deployments.get(r["deployment_id"])
-            if d is not None:
-                d["packages"][(r["ecosystem"], r["package"])] = r["version"]
+            frozen = False
+            for from_day, until_day in base["freezes"]:
+                if from_day <= day <= until_day:
+                    frozen = True
+                    break
+            deployments[dep_id] = {
+                "criticality": base["criticality"],
+                "windows": base["windows"],
+                "packages": base["packages"],
+                "freezes": base["freezes"],
+                "frozen": frozen,
+            }
         needed_set = set()
         for d in deployments.values():
             needed_set.update(d["packages"].keys())
-
-        releases = {}
-        yanked = set()
-        requires = {}
-        rel_rows = conn.execute(
-            "SELECT ecosystem, package, version, version_key, yanked_day, requires FROM releases"
-        ).fetchall()
-        for r in rel_rows:
-            key = (r["ecosystem"], r["package"])
-            if key not in needed_set:
-                continue
-            vkey = try_version_key(r["ecosystem"], r["version"])
-            if vkey is None:
-                continue
-            releases.setdefault(key, []).append((vkey, r["version"]))
-            if r["yanked_day"] is not None:
-                yanked.add((r["ecosystem"], r["package"], vkey))
-            raw_reqs = json.loads(r["requires"])
-            parsed_reqs = []
-            for item in raw_reqs:
-                rng = item["range"]
-                intro = (
-                    None
-                    if rng["introduced"] is None
-                    else version_key(r["ecosystem"], rng["introduced"])
-                )
-                fixed = (
-                    None
-                    if rng["fixed"] is None
-                    else version_key(r["ecosystem"], rng["fixed"])
-                )
-                parsed_reqs.append((item["package"], [(intro, fixed)]))
-            requires[(r["ecosystem"], r["package"], vkey)] = tuple(parsed_reqs)
-        for key in releases:
-            releases[key].sort(key=lambda item: item[0])
-
-        advisories = {}
-        adv_rows = conn.execute("SELECT * FROM advisories").fetchall()
-        for r in adv_rows:
-            key = (r["ecosystem"], r["package"])
-            if key not in needed_set:
-                continue
-            advisories[r["advisory_id"]] = {
-                "advisory_id": r["advisory_id"],
-                "ecosystem": r["ecosystem"],
-                "package": r["package"],
-                "ranges": ranges_from_json(r["ranges"], r["ecosystem"]),
-                "severity": r["severity"],
-                "likelihood": r["likelihood"],
-                "published_day": r["published_day"],
-                "exploited_day": r["exploited_day"],
-            }
+        releases = {
+            key: vals for key, vals in all_releases.items() if key in needed_set
+        }
+        yanked = all_yanked
+        requires = all_requires
+        advisories = {
+            aid: adv
+            for aid, adv in all_advisories.items()
+            if (adv["ecosystem"], adv["package"]) in needed_set
+        }
         return PlanningContext(
             day,
             slots,

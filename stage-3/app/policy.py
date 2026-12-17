@@ -547,6 +547,7 @@ def _marginal_cost(assignments, paid_slots):
 class _DepData:
     __slots__ = (
         "dep_id",
+        "model",
         "eco_pkgs",
         "cur",
         "releases",
@@ -557,40 +558,115 @@ class _DepData:
         "requires",
         "rev_cur",
         "cur_names",
+        "comp_of",
+        "comp_pairs",
+        "comp_slot_keys",
+        "snap_key",
     )
 
     def __init__(self, dep_id, model):
         ctx = model.ctx
         requires = model.requires
         self.dep_id = dep_id
+        self.model = model
+        self.requires = requires
+        self.yanked = ctx.yanked
         dep = ctx.deployments.get(dep_id)
-        self.eco_pkgs = set()
-        self.cur = {}
-        self.cur_names = {}
+        cur = {}
         if dep is not None:
             for (eco, pkg), text in dep.get("packages", {}).items():
                 vk = try_version_key(eco, text)
                 if vk is not None:
-                    self.cur[(eco, pkg)] = vk
-                    self.eco_pkgs.add((eco, pkg))
-                    self.cur_names.setdefault(eco, set()).add(pkg)
-        self.releases = {}
-        self.release_text = {}
-        self.release_keys = {}
-        self.candidates = {}
-        self.requires = requires
-        self.rev_cur = {}
-        for key in self.cur:
-            rels, text_map, keyset = model.package_data(key)
-            self.releases[key] = rels
-            self.release_text[key] = text_map
-            self.release_keys[key] = keyset
-            self.candidates[key] = model.candidates(key, self.cur[key])
-        self.yanked = ctx.yanked
-        if requires:
-            for p, curv in self.cur.items():
-                for target, ranges in self.reqs(p, curv):
-                    self.rev_cur.setdefault((p[0], target), []).append((p, ranges))
+                    cur[(eco, pkg)] = vk
+        snap_key = tuple(sorted(cur.items()))
+        snap = model.snapshot_cache.get(snap_key)
+        if snap is None:
+            cur_names = {}
+            eco_pkgs = set()
+            for (eco, pkg) in cur:
+                eco_pkgs.add((eco, pkg))
+                cur_names.setdefault(eco, set()).add(pkg)
+            releases = {}
+            release_text = {}
+            release_keys = {}
+            candidates = {}
+            for key in cur:
+                rels, text_map, keyset = model.package_data(key)
+                releases[key] = rels
+                release_text[key] = text_map
+                release_keys[key] = keyset
+                candidates[key] = model.candidates(key, cur[key])
+            rev_cur = {}
+            comp_of = {}
+            comp_pairs = {}
+            comp_slot_keys = {}
+            if requires:
+                full_requires = model.requires
+                for p, curv in cur.items():
+                    for target, ranges in full_requires.get((p[0], p[1], curv), ()):
+                        rev_cur.setdefault((p[0], target), []).append((p, ranges))
+                layout_key = tuple(sorted(cur.items()))
+                layout = model.layout_cache.get(layout_key)
+                if layout is None:
+                    parent = {p: p for p in cur}
+
+                    def find(x):
+                        while parent[x] != x:
+                            parent[x] = parent[parent[x]]
+                            x = parent[x]
+                        return x
+
+                    def union(a, b):
+                        ra, rb = find(a), find(b)
+                        if ra != rb:
+                            parent[rb] = ra
+
+                    for p in cur:
+                        for q in model.package_targets(p):
+                            if q in parent:
+                                union(p, q)
+                    groups = {}
+                    for p in sorted(cur):
+                        groups.setdefault(find(p), []).append(p)
+                    for root, pairs in groups.items():
+                        tup = tuple(pairs)
+                        comp_pairs[root] = tup
+                        for p in tup:
+                            comp_of[p] = root
+                    layout = (comp_of, comp_pairs, comp_slot_keys)
+                    if len(model.layout_cache) < 10000:
+                        model.layout_cache[layout_key] = layout
+                else:
+                    comp_of, comp_pairs, comp_slot_keys = layout
+            snap = (
+                cur,
+                cur_names,
+                eco_pkgs,
+                releases,
+                release_text,
+                release_keys,
+                candidates,
+                rev_cur,
+                comp_of,
+                comp_pairs,
+                comp_slot_keys,
+            )
+            if len(model.snapshot_cache) < 10000:
+                model.snapshot_cache[snap_key] = snap
+        (
+            self.cur,
+            self.cur_names,
+            self.eco_pkgs,
+            self.releases,
+            self.release_text,
+            self.release_keys,
+            self.candidates,
+            self.rev_cur,
+            self.comp_of,
+            self.comp_pairs,
+            self.comp_slot_keys,
+        ) = snap
+        self.snap_key = id(self.cur)
 
     def reqs(self, pkg, vkey):
         return self.requires.get((pkg[0], pkg[1], vkey), ())
@@ -651,13 +727,15 @@ class _DepData:
         if remaining < 0:
             return None
         start = dict(base)
+        cur_map = self.cur
+        rel_keys = self.release_keys
+        yanked = self.yanked
         for p, vt in root.items():
-            if p in base or p not in self.cur:
+            if p in base or p not in cur_map:
                 return None
-            cur = self.cur[p]
-            if vt <= cur or vt not in self.release_keys.get(p, ()):
+            if vt <= cur_map[p] or vt not in rel_keys.get(p, ()):
                 return None
-            if (p[0], p[1], vt) in self.yanked:
+            if (p[0], p[1], vt) in yanked:
                 return None
             start[p] = vt
         start_cost = _marginal_cost(root, paid_slots)
@@ -668,6 +746,9 @@ class _DepData:
         best_len = None
         best_cost = None
         nodes = [0]
+        reqs = self.reqs
+        rev_cur = self.rev_cur
+        candidates = self.candidates
 
         def dfs(assign, new_assign, cost):
             nonlocal best, best_len, best_cost
@@ -681,16 +762,19 @@ class _DepData:
                 if nlen == best_len and cost >= best_cost:
                     return
 
+            keys = sorted(assign)
             viol = None
             impossible = False
-            for p in sorted(assign):
+            assign_get = assign.get
+            for p in keys:
                 pv = assign[p]
-                for target, ranges in self.reqs(p, pv):
-                    q = (p[0], target)
-                    if q not in self.cur:
+                eco = p[0]
+                for target, ranges in reqs(p, pv):
+                    q = (eco, target)
+                    if q not in cur_map:
                         impossible = True
                         break
-                    qv = assign.get(q, self.cur[q])
+                    qv = assign_get(q, cur_map[q])
                     if not version_in_ranges(qv, ranges):
                         if q in assign:
                             impossible = True
@@ -702,16 +786,13 @@ class _DepData:
             if impossible:
                 return
             if viol is None:
-                for q in sorted(assign):
+                for q in keys:
                     qv = assign[q]
-                    for p, cur in self.cur.items():
-                        if p in assign or p[0] != q[0]:
+                    for p, ranges in rev_cur.get(q, ()):
+                        if p in assign:
                             continue
-                        for target, ranges in self.reqs(p, cur):
-                            if (p[0], target) == q and not version_in_ranges(qv, ranges):
-                                viol = p
-                                break
-                        if viol is not None:
+                        if not version_in_ranges(qv, ranges):
+                            viol = p
                             break
                     if viol is not None:
                         break
@@ -728,13 +809,14 @@ class _DepData:
             if viol in assign:
                 return
             eco = viol[0]
-            for vt, _vtext in self.candidates.get(viol, ()):
-                if vt in assign:
-                    continue
+            rev_in = rev_cur.get(viol, ())
+            seen_cand = set()
+            for vt, _vtext in candidates.get(viol, ()):
+                rq = reqs(viol, vt)
                 ok = True
-                for target, ranges in self.reqs(viol, vt):
+                for target, ranges in rq:
                     q = (eco, target)
-                    if q not in self.cur:
+                    if q not in cur_map:
                         ok = False
                         break
                     if q in assign and not version_in_ranges(assign[q], ranges):
@@ -742,10 +824,10 @@ class _DepData:
                         break
                 if not ok:
                     continue
-                for src in assign:
+                for src, svt in assign.items():
                     if src[0] != eco:
                         continue
-                    for target, ranges in self.reqs(src, assign[src]):
+                    for target, ranges in reqs(src, svt):
                         if target == viol[1] and not version_in_ranges(vt, ranges):
                             ok = False
                             break
@@ -753,13 +835,20 @@ class _DepData:
                         break
                 if not ok:
                     continue
+                incoming_sig = ()
+                if rev_in:
+                    incoming_sig = tuple(
+                        True if src in assign else version_in_ranges(vt, ranges)
+                        for src, ranges in rev_in
+                    )
+                sig = (rq, incoming_sig)
+                if sig in seen_cand:
+                    continue
+                seen_cand.add(sig)
                 if eco == "plain":
                     add_cost = 1
                 else:
-                    key = (eco, viol[1], vt)
-                    add_cost = 0 if (key in paid_slots or any(
-                        (p[0], p[1], t) == key for p, t in new_assign.items()
-                    )) else 1
+                    add_cost = 0 if (eco, viol[1], vt) in paid_slots else 1
                 if cost + add_cost > remaining:
                     continue
                 assign[viol] = vt
@@ -769,6 +858,8 @@ class _DepData:
                 del assign[viol]
                 if nodes[0] > node_limit:
                     return
+                if best_len is not None and best_len == nlen + 1 and cost >= best_cost:
+                    break
         dfs(start, dict(root), start_cost)
         if best is None:
             return None
@@ -776,7 +867,17 @@ class _DepData:
 
 
 class _DependencyModel:
-    __slots__ = ("ctx", "cache", "requires", "pkg_cache", "cand_cache")
+    __slots__ = (
+        "ctx",
+        "cache",
+        "requires",
+        "pkg_cache",
+        "cand_cache",
+        "closure_cache",
+        "edges_cache",
+        "layout_cache",
+        "snapshot_cache",
+    )
 
     def __init__(self, ctx):
         self.ctx = ctx
@@ -795,6 +896,10 @@ class _DependencyModel:
         self.cache = {}
         self.pkg_cache = {}
         self.cand_cache = {}
+        self.closure_cache = {}
+        self.edges_cache = {}
+        self.layout_cache = {}
+        self.snapshot_cache = {}
 
     def package_data(self, key):
         data = self.pkg_cache.get(key)
@@ -803,6 +908,18 @@ class _DependencyModel:
             data = (rels, {vt: vtext for vt, vtext in rels}, {vt for vt, _ in rels})
             self.pkg_cache[key] = data
         return data
+
+    def package_targets(self, key):
+        targets = self.edges_cache.get(key)
+        if targets is None:
+            eco = key[0]
+            out = set()
+            for vt in self.package_data(key)[2]:
+                for target, _ranges in self.requires.get((eco, key[1], vt), ()):
+                    out.add((eco, target))
+            targets = frozenset(out)
+            self.edges_cache[key] = targets
+        return targets
 
     def candidates(self, key, cur):
         ck = (key, cur)
@@ -1048,6 +1165,7 @@ def _candidate_deps(ctx):
         dep_pairs[dep_id] = sorted(dep_pairs[dep_id])
     pkg_cache = {}
     state_cache = {}
+    shared_state_cache = {}
     gap_cache = {}
 
     def get_pdata(eco, pkg):
@@ -1063,7 +1181,9 @@ def _candidate_deps(ctx):
         if key in state_cache:
             return state_cache[key]
         dep = ctx.deployments.get(dep_id)
-        data = dm.for_dep(dep_id)
+        data = dm.cache.get(dep_id)
+        if data is None:
+            data = dm.for_dep(dep_id)
         pk = (eco, pkg)
         if dep is None or pk not in data.cur:
             state_cache[key] = None
@@ -1079,6 +1199,12 @@ def _candidate_deps(ctx):
         cur_idx = pdata.rel_index.get(data.cur[pk])
         crit = dep["criticality"]
         exposures = by_pair.get(key, [])
+        sig = tuple((e["advisory_id"], e["fix_by"]) for e in exposures)
+        sk = (pdata, data.cur[pk], crit, gap, sig)
+        cached_state = shared_state_cache.get(sk)
+        if cached_state is not None:
+            state_cache[key] = cached_state
+            return cached_state
         open_mask = 0
         unit_weights = [0] * len(pdata.adv_ids)
         total_without_unit = 0
@@ -1112,12 +1238,14 @@ def _candidate_deps(ctx):
             total_without_unit,
         )
         state_cache[key] = state
+        shared_state_cache[sk] = state
         return state
 
     plans = {dep_id: {} for dep_id in eligible_deps}
     paid_slots = set()
     used_slots = 0
     result = []
+    eval_cache = {}
 
     def get_root_options(dep_id, eco, pkg, state):
         if state.root_options is not None:
@@ -1152,12 +1280,66 @@ def _candidate_deps(ctx):
         state.root_options = cached
         return cached
 
-    def eval_root(dep_id, eco, pkg, vt, vtext, state):
-        data = dm.for_dep(dep_id)
-        pair = (eco, pkg)
-        if pair in plans[dep_id] or pair not in data.cur:
+    def solve_cached(dep_id, data, assign, pair, vt, remaining, node_limit=5000):
+        comp = data.comp_of.get(pair)
+        if comp is None:
+            return data.solve_closure(
+                assign, {pair: vt}, paid_slots, remaining, node_limit=node_limit
+            )
+        comp_pairs = data.comp_pairs[comp]
+        base_comp = {}
+        state_list = []
+        for p in comp_pairs:
+            if p in assign:
+                v = assign[p]
+                base_comp[p] = v
+            else:
+                v = data.cur.get(p)
+            state_list.append((p, v))
+        paid_sig = ()
+        if paid_slots:
+            keys = data.comp_slot_keys.get(comp)
+            if keys is None:
+                keys = tuple(
+                    (p[0], p[1], vt)
+                    for p in comp_pairs
+                    for vt, _ in data.candidates.get(p, ())
+                )
+                data.comp_slot_keys[comp] = keys
+            if keys:
+                paid_list = [k for k in keys if k in paid_slots]
+                if paid_list:
+                    paid_sig = tuple(paid_list)
+        ck = (comp_pairs, tuple(state_list), (pair, vt), paid_sig)
+        cached = dm.closure_cache.get(ck, False)
+        if cached is False:
+            cached = data.solve_closure(
+                base_comp, {pair: vt}, paid_slots, 10**9, node_limit=node_limit
+            )
+            if len(dm.closure_cache) < 100000:
+                dm.closure_cache[ck] = cached
+        if cached is None:
             return None
+        best_closure, c = cached
+        if c <= remaining:
+            return best_closure, c
+        return data.solve_closure(
+            assign, {pair: vt}, paid_slots, remaining, node_limit=node_limit
+        )
+
+    def eval_root(dep_id, eco, pkg, vt, vtext, state):
+        data = dm.cache[dep_id]
+        pair = (eco, pkg)
         assign = plans[dep_id]
+        if pair in assign or pair not in data.cur:
+            return None
+        ek = None
+        if not assign and not paid_slots:
+            ek = (data.snap_key, pair, vt, id(state))
+            cached = eval_cache.get(ek)
+            if cached is not None:
+                closure, unit_sum = cached
+                return closure, state.crit * unit_sum
         for target, _ranges in data.reqs(pair, vt):
             if (eco, target) not in data.cur:
                 return None
@@ -1170,21 +1352,21 @@ def _candidate_deps(ctx):
             if j is None:
                 return None
             closure = {pair: vt}
-            value = state.crit * state.value_unit(j)
+            unit_sum = state.value_unit(j)
+            value = state.crit * unit_sum
         else:
-            sol = data.solve_closure(
-                assign,
-                {pair: vt},
-                paid_slots,
-                slots - used_slots,
-                node_limit=5000,
+            sol = solve_cached(
+                dep_id, data, assign, pair, vt, slots - used_slots
             )
             if sol is None:
                 return None
             closure, _cost0 = sol
             unit_sum = 0
             for (peco, ppkg), pv in closure.items():
-                st = get_state(dep_id, peco, ppkg)
+                if (peco, ppkg) == pair:
+                    st = state
+                else:
+                    st = get_state(dep_id, peco, ppkg)
                 if st is None:
                     return None
                 jj = st.pdata.rel_index.get(pv)
@@ -1194,6 +1376,8 @@ def _candidate_deps(ctx):
             value = state.crit * unit_sum
         if value <= 0:
             return None
+        if ek is not None:
+            eval_cache[ek] = (closure, unit_sum)
         return closure, value
 
     class _MoveEntry:
@@ -1225,9 +1409,20 @@ def _candidate_deps(ctx):
                 return self.tie < other.tie
             return self.seq < other.seq
 
-    dep_version = {dep_id: 0 for dep_id in eligible_deps}
+    comp_version = {}
     heap = []
     seq = 0
+
+    def entry_version(dep_id, pair):
+        data = dm.cache[dep_id]
+        comp = data.comp_of.get(pair, pair)
+        return comp_version.get((dep_id, comp), 0)
+
+    def bump_pair(dep_id, pair):
+        data = dm.cache[dep_id]
+        comp = data.comp_of.get(pair, pair)
+        ck = (dep_id, comp)
+        comp_version[ck] = comp_version.get(ck, 0) + 1
 
     def push_entry(value, cost, tie, kind, payload, version):
         nonlocal seq
@@ -1271,7 +1466,7 @@ def _candidate_deps(ctx):
                             move["tie"],
                             "move",
                             move,
-                            dep_version[dep_id],
+                            entry_version(dep_id, pair),
                         )
                     else:
                         key = (eco, pkg, vt)
@@ -1295,8 +1490,9 @@ def _candidate_deps(ctx):
                         move["tie"],
                         "move",
                         move,
-                        dep_version[dep_id],
+                        entry_version(dep_id, pair),
                     )
+                    break
 
     for (eco, pkg, vt), deps in bundle_map.items():
         total = sum(value for _dep_id, value in deps)
@@ -1318,7 +1514,8 @@ def _candidate_deps(ctx):
             pair = (move["eco"], move["pkg"])
             if pair in plans[dep_id]:
                 continue
-            if entry.version != dep_version[dep_id]:
+            expected_version = entry_version(dep_id, pair)
+            if entry.version != expected_version:
                 state = get_state(dep_id, move["eco"], move["pkg"])
                 if state is None:
                     continue
@@ -1343,7 +1540,7 @@ def _candidate_deps(ctx):
                     new_move["tie"],
                     "move",
                     new_move,
-                    dep_version[dep_id],
+                    expected_version,
                 )
                 continue
             cost = _marginal_cost(move["closure"], paid_slots)
@@ -1354,7 +1551,7 @@ def _candidate_deps(ctx):
                     move["tie"],
                     "move",
                     move,
-                    dep_version[dep_id],
+                    expected_version,
                 )
                 continue
             if used_slots + cost > slots:
@@ -1373,7 +1570,8 @@ def _candidate_deps(ctx):
                     }
                 )
             used_slots += cost
-            dep_version[dep_id] += 1
+            for p in closure:
+                bump_pair(dep_id, p)
             continue
 
         vt, eco, pkg, vtext, deps = entry.payload
@@ -1415,7 +1613,7 @@ def _candidate_deps(ctx):
                     "version": vtext,
                 }
             )
-            dep_version[dep_id] += 1
+            bump_pair(dep_id, pair)
 
     safety_pairs = None
 
@@ -1463,12 +1661,8 @@ def _candidate_deps(ctx):
                 if data.valid_add(assign, pair, vt):
                     closure = {pair: vt}
                 else:
-                    sol = data.solve_closure(
-                        assign,
-                        {pair: vt},
-                        paid_slots,
-                        slots - used_slots,
-                        node_limit=20000,
+                    sol = solve_cached(
+                        dep_id, data, assign, pair, vt, slots - used_slots, node_limit=20000
                     )
                     if sol is None:
                         continue

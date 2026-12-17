@@ -19,7 +19,7 @@ from app.server import make_server  # noqa: E402
 from app.service import Service  # noqa: E402
 from app.store import Store  # noqa: E402
 from app.validation import canonical_json  # noqa: E402
-from app.versions import ECOSYSTEMS  # noqa: E402
+from app.versions import ECOSYSTEMS, version_key  # noqa: E402
 from bench.paired import default_quarters, run_paired, _ecosystem_versions  # noqa: E402
 
 
@@ -261,16 +261,229 @@ def measure_http_plan_latency():
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+
+
+def _count_plan_slots(upgrades):
+    plain = 0
+    shared = set()
+    for u in upgrades:
+        if u["ecosystem"] == "plain":
+            plain += 1
+        else:
+            shared.add((u["ecosystem"], u["package"], version_key(u["ecosystem"], u["version"])))
+    return plain + len(shared)
+
+
+def measure_banded_max_scale_latency():
+    """Max-scale banded-dependency benchmark: 300 deployments x 15 coordinated pairs, 3000 releases."""
+    temp_dir = tempfile.mkdtemp(prefix="exposure-banded-bench-")
+    store = Store(temp_dir)
+    service = Service(store)
+    server = make_server(service, "127.0.0.1", 0)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    try:
+        feed, scanner, ops = "band-feed", "band-scan", "band-ops"
+        teams = [{"team_id": "team-%02d" % i, "token": "band-t-%02d" % i} for i in range(20)]
+        deployments = [
+            {
+                "deployment_id": "dep-%03d" % i,
+                "team_id": "team-%02d" % (i % 20),
+                "criticality": (i % 5) + 1,
+                "windows": [0, 1, 2, 3, 4, 5, 6],
+            }
+            for i in range(300)
+        ]
+        t0 = time.perf_counter()
+        status, body = _http(
+            port,
+            "POST",
+            "/_test/reset",
+            body={
+                "teams": teams,
+                "deployments": deployments,
+                "feed_token": feed,
+                "scanner_token": scanner,
+                "ops_token": ops,
+            },
+            timeout=10,
+        )
+        if status != 204:
+            raise RuntimeError("banded reset failed: %s %s" % (status, body))
+        packages = []
+        for ei, eco in enumerate(ECOSYSTEMS):
+            for pi in range(25):
+                pkg = "pkg-%d-%02d" % (ei, pi)
+                packages.append((eco, pkg))
+                for vi in range(30):
+                    ver = (
+                        "1.%d.0" % vi
+                        if eco in ("plain", "wren")
+                        else ("1.%d" % vi if eco == "heron" else "1.%d-0" % vi)
+                    )
+                    reqs = []
+                    if pi >= 10:
+                        target = "pkg-%d-%02d" % (ei, pi - 10)
+                        bound = (
+                            "1.15.0"
+                            if eco in ("plain", "wren")
+                            else ("1.15" if eco == "heron" else "1.15-0")
+                        )
+                        if vi < 15:
+                            reqs.append({"package": target, "range": {"introduced": None, "fixed": bound}})
+                        else:
+                            reqs.append({"package": target, "range": {"introduced": bound, "fixed": None}})
+                    status, body = _http(
+                        port,
+                        "POST",
+                        "/releases",
+                        body={
+                            "ecosystem": eco,
+                            "package": pkg,
+                            "version": ver,
+                            "day": 0,
+                            "requires": reqs,
+                        },
+                        token=feed,
+                        idem="band-rel-%d-%d-%d" % (ei, pi, vi),
+                    )
+                    if status != 201:
+                        raise RuntimeError("banded release failed: %s %s" % (status, body))
+        for idx, (eco, pkg) in enumerate(packages):
+            for ai in range(6):
+                hi_v = 10 + ai * 2
+                hi = (
+                    "1.%d.0" % hi_v
+                    if eco in ("plain", "wren")
+                    else ("1.%d" % hi_v if eco == "heron" else "1.%d-0" % hi_v)
+                )
+                status, body = _http(
+                    port,
+                    "POST",
+                    "/advisories",
+                    body={
+                        "advisory_id": "MADV-%03d-%d" % (idx, ai),
+                        "ecosystem": eco,
+                        "package": pkg,
+                        "ranges": [{"introduced": None, "fixed": hi}],
+                        "severity": 30 + ((idx + ai) % 7) * 11,
+                        "likelihood": 100 + ((idx * 37 + ai * 19) % 800),
+                        "day": 1,
+                    },
+                    token=feed,
+                    idem="band-adv-%d-%d" % (idx, ai),
+                )
+                if status != 201:
+                    raise RuntimeError("banded advisory failed: %s %s" % (status, body))
+        for di in range(300):
+            pkgs = []
+            chosen = set()
+            base_eco = di % 4
+            for k in range(15):
+                eco = ECOSYSTEMS[(base_eco + (k // 5)) % 4]
+                ei = ECOSYSTEMS.index(eco)
+                leaf_idx = (di + k) % 10
+                for p_i in (leaf_idx, leaf_idx + 10):
+                    pk = (eco, "pkg-%d-%02d" % (ei, p_i))
+                    if pk not in chosen:
+                        chosen.add(pk)
+                        v0 = (
+                            "1.0.0"
+                            if eco in ("plain", "wren")
+                            else ("1.0" if eco == "heron" else "1.0-0")
+                        )
+                        pkgs.append({"ecosystem": eco, "package": pk[1], "version": v0})
+            status, body = _http(
+                port,
+                "POST",
+                "/deployments/dep-%03d/scans" % di,
+                body={"day": 2, "packages": pkgs},
+                token=scanner,
+                idem="band-scan-%d" % di,
+            )
+            if status != 200:
+                raise RuntimeError("banded scan failed: %s %s" % (status, body))
+        status, body = _http(
+            port,
+            "POST",
+            "/deployments/dep-000/changes",
+            body={"day": 10, "criticality": 5},
+            token=ops,
+            idem="band-chg-0",
+        )
+        if status != 200:
+            raise RuntimeError("banded change failed: %s %s" % (status, body))
+        status, body = _http(
+            port,
+            "POST",
+            "/advisories/MADV-000-0/exploited",
+            body={"day": 20},
+            token=feed,
+            idem="band-exp-0",
+        )
+        if status != 200:
+            raise RuntimeError("banded exploited failed: %s %s" % (status, body))
+        setup_ms = (time.perf_counter() - t0) * 1000.0
+        latencies = []
+        upgrades = None
+        for day in range(21, 26):
+            t0 = time.perf_counter()
+            status, body = _http(
+                port,
+                "POST",
+                "/plans",
+                body={"day": day, "slots": 1000},
+                token=ops,
+                idem="band-plan-%d" % day,
+                timeout=10,
+            )
+            latencies.append((time.perf_counter() - t0) * 1000.0)
+            if status != 201:
+                raise RuntimeError("banded plan failed: %s %s" % (status, body))
+            upgrades_list = body["plan"]["upgrades"]
+            if _count_plan_slots(upgrades_list) > 1000:
+                raise RuntimeError("banded plan exceeded slots")
+            if upgrades is None:
+                upgrades = len(upgrades_list)
+        return {
+            "volume": {
+                "teams": 20,
+                "deployments": 300,
+                "packages": 100,
+                "ecosystems": len(ECOSYSTEMS),
+                "releases": 3000,
+                "advisories": 600,
+                "packages_per_deployment": 30,
+                "coordinated_pairs_per_deployment": 15,
+                "slots": 1000,
+            },
+            "setup_ms": round(setup_ms, 2),
+            "plan_latencies_ms": [round(x, 2) for x in latencies],
+            "plan_min_ms": round(min(latencies), 2),
+            "plan_median_ms": round(statistics.median(latencies), 2),
+            "plan_peak_ms": round(max(latencies), 2),
+            "upgrades_returned": upgrades,
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        store.close()
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
 def main():
     paired = run_paired(default_quarters())
     latency = measure_http_plan_latency()
-    report = {"paired": paired, "max_scale_http": latency}
+    banded = measure_banded_max_scale_latency()
+    report = {"paired": paired, "max_scale_http": latency, "banded_max_scale_http": banded}
     print(json.dumps(report, indent=2, sort_keys=True))
     summary = paired["summary"]
     ok = (
         summary["mean_candidate_loss"] < summary["mean_reference_loss"]
         and summary["worst_regression_pct"] <= 5.0
         and latency["plan_peak_ms"] < 500.0
+        and banded["plan_peak_ms"] < 500.0
     )
     return 0 if ok else 1
 
