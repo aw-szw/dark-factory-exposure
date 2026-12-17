@@ -178,7 +178,7 @@ class Service:
         auth = headers.get("authorization")
         if not isinstance(auth, str):
             raise unauthenticated()
-        m = re.match(r"^Bearer (.+)$", auth)
+        m = re.match(r"^Bearer (.+)\Z", auth)
         if not m:
             raise unauthenticated()
         raw_token = m.group(1)

@@ -3,10 +3,10 @@ import re
 
 from .errors import validation_error
 
-PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-VERSION_RE = re.compile(r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$")
-INT_QUERY_RE = re.compile(r"^(0|[1-9][0-9]*)$")
+PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
+ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}\Z")
+VERSION_RE = re.compile(r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\Z")
+INT_QUERY_RE = re.compile(r"^(0|[1-9][0-9]*)\Z")
 
 
 def is_int(value):

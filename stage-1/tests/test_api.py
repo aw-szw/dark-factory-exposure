@@ -365,6 +365,52 @@ class TestValidationStrictness(BaseCase):
         s, b = self.h.request("GET", "/exposures", token="ops-one")
         self.assertEqual([e["advisory_id"] for e in b["exposures"]], ["A1"])
 
+    def test_trailing_newline_rejected(self):
+        bad_releases = [("libv", "1.2.3\n"), ("libv\n", "1.2.3"), ("libv", "1.2.3\r")]
+        for i, (pkg, ver) in enumerate(bad_releases):
+            s, b = self.h.request(
+                "POST",
+                "/releases",
+                body={"package": pkg, "version": ver, "day": 0},
+                token="feed-one",
+                idem="nl-rel-%d" % i,
+            )
+            self.assertEqual((s, b["error"]["code"]), (422, "validation_failed"), (pkg, ver))
+        for i, (payload, field, value) in enumerate(
+            [
+                ({"advisory_id": "A1\n"}, "advisory_id", "A1\n"),
+                ({"advisory_id": "A1\r"}, "advisory_id", "A1\r"),
+                ({"package": "libv\n"}, "package", "libv\n"),
+            ]
+        ):
+            body = {
+                "advisory_id": "A1",
+                "package": "libv",
+                "ranges": [{"introduced": None, "fixed": None}],
+                "severity": 50,
+                "likelihood": 50,
+                "day": 0,
+            }
+            body.update(payload)
+            s, b = self.h.request("POST", "/advisories", body=body, token="feed-one", idem="nl-adv-%d" % i)
+            self.assertEqual((s, b["error"]["code"]), (422, "validation_failed"), value)
+        for path in [
+            "/exposures?limit=10%0A",
+            "/exposures?after=d1/A1%0A",
+            "/exposures?after=d1%0A/A1",
+        ]:
+            s, b = self.h.request("GET", path, token="ops-one")
+            self.assertEqual((s, b["error"]["code"]), (422, "validation_failed"), path)
+        reset_bad = {
+            "teams": [{"team_id": "t1\n", "token": "team-one"}],
+            "deployments": [],
+            "feed_token": "feed-one",
+            "scanner_token": "scan-one",
+            "ops_token": "ops-one",
+        }
+        s, b = self.h.request("POST", "/_test/reset", body=reset_bad)
+        self.assertEqual((s, b["error"]["code"]), (422, "validation_failed"))
+
     def test_range_validation(self):
         cases = [
             [],
