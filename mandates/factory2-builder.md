@@ -1,5 +1,5 @@
 Harness: OpenCode
-Model: qwen4-max
+Model: deepseek-v4.1-flash-1214
 Provider: Alibaba Cloud Model Studio Token Plan
 Effort: default
 
