@@ -7,10 +7,32 @@ PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
 ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}\Z")
 VERSION_RE = re.compile(r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\Z")
 INT_QUERY_RE = re.compile(r"^(0|[1-9][0-9]*)\Z")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def is_int(value):
     return type(value) is int
+
+
+def has_control_chars(value):
+    return isinstance(value, str) and CONTROL_RE.search(value) is not None
+
+
+def validate_token_text(value):
+    if not isinstance(value, str) or value == "" or has_control_chars(value):
+        raise validation_error("invalid token")
+    return value
+
+
+def validate_idem_key(value):
+    if (
+        not isinstance(value, str)
+        or len(value) < 1
+        or len(value) > 200
+        or has_control_chars(value)
+    ):
+        raise validation_error("invalid Idempotency-Key")
+    return value
 
 
 def parse_json_body(raw):
@@ -156,7 +178,7 @@ def validate_exposures_query(query_string):
         raise validation_error("unknown query parameter")
     result = {}
     if "deployment_id" in params:
-        result["deployment_id"] = params["deployment_id"]
+        result["deployment_id"] = validate_id(params["deployment_id"], "deployment_id")
     if "limit" in params:
         raw = params["limit"]
         if not INT_QUERY_RE.match(raw):
@@ -191,9 +213,7 @@ def validate_reset_body(body):
     tokens_seen = set()
     data_tokens = {}
     for key in ("feed_token", "scanner_token", "ops_token"):
-        val = body[key]
-        if not isinstance(val, str) or val == "":
-            raise validation_error("invalid token")
+        val = validate_token_text(body[key])
         if val in tokens_seen:
             raise validation_error("duplicate token")
         tokens_seen.add(val)
@@ -204,9 +224,7 @@ def validate_reset_body(body):
     for item in teams_raw:
         check_object(item, ["team_id", "token"])
         team_id = validate_id(item["team_id"], "team_id")
-        token = item["token"]
-        if not isinstance(token, str) or token == "":
-            raise validation_error("invalid token")
+        token = validate_token_text(item["token"])
         if team_id in team_ids:
             raise validation_error("duplicate team_id")
         if token in tokens_seen:

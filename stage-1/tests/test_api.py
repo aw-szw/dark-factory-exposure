@@ -398,18 +398,53 @@ class TestValidationStrictness(BaseCase):
             "/exposures?limit=10%0A",
             "/exposures?after=d1/A1%0A",
             "/exposures?after=d1%0A/A1",
+            "/exposures?deployment_id=d1%0A",
         ]:
             s, b = self.h.request("GET", path, token="ops-one")
             self.assertEqual((s, b["error"]["code"]), (422, "validation_failed"), path)
-        reset_bad = {
-            "teams": [{"team_id": "t1\n", "token": "team-one"}],
+        reset_base = {
+            "teams": [{"team_id": "t1", "token": "team-one"}],
             "deployments": [],
             "feed_token": "feed-one",
             "scanner_token": "scan-one",
             "ops_token": "ops-one",
         }
-        s, b = self.h.request("POST", "/_test/reset", body=reset_bad)
+        reset_bad_cases = [
+            {"teams": [{"team_id": "t1\n", "token": "team-one"}]},
+            {"teams": [{"team_id": "t1", "token": "team-one\n"}]},
+            {"feed_token": "feed-one\n"},
+            {"scanner_token": "scan-one\r"},
+            {"ops_token": "ops-one\x00"},
+        ]
+        for i, patch in enumerate(reset_bad_cases):
+            body = dict(reset_base)
+            body.update(patch)
+            s, b = self.h.request("POST", "/_test/reset", body=body)
+            self.assertEqual((s, b["error"]["code"]), (422, "validation_failed"), i)
+        s, b = self.h.request(
+            "POST",
+            "/tokens",
+            body={"role": "feed", "token": "feed-new\n", "day": 0},
+            token="ops-one",
+            idem="nl-new-token",
+        )
         self.assertEqual((s, b["error"]["code"]), (422, "validation_failed"))
+        s, b = self.h.service.handle(
+            "POST",
+            "/releases",
+            {"authorization": "Bearer feed-one", "idempotency-key": "key\n"},
+            "",
+            b'{"package":"libv","version":"1.2.3","day":0}',
+        )
+        self.assertEqual((s, b["error"]["code"]), (422, "validation_failed"))
+        s, b = self.h.service.handle(
+            "POST",
+            "/releases",
+            {"authorization": "Bearer feed-one\x7f", "idempotency-key": "key-ok"},
+            "",
+            b'{"package":"libv","version":"1.2.3","day":0}',
+        )
+        self.assertEqual((s, b["error"]["code"]), (401, "unauthenticated"))
 
     def test_range_validation(self):
         cases = [

@@ -29,9 +29,11 @@ from .validation import (
     validate_day,
     validate_exposures_query,
     validate_id,
+    validate_idem_key,
     validate_package,
     validate_ranges,
     validate_reset_body,
+    validate_token_text,
     validate_version,
     validate_version_text,
     validate_windows,
@@ -178,7 +180,7 @@ class Service:
         auth = headers.get("authorization")
         if not isinstance(auth, str):
             raise unauthenticated()
-        m = re.match(r"^Bearer (.+)\Z", auth)
+        m = re.match(r"^Bearer ([^\x00-\x1f\x7f]+)\Z", auth)
         if not m:
             raise unauthenticated()
         raw_token = m.group(1)
@@ -240,9 +242,7 @@ class Service:
     # ------------------------------------------------------------------
     def _read_idem_key(self, headers):
         key = headers.get("idempotency-key")
-        if not isinstance(key, str) or len(key) < 1 or len(key) > 200:
-            raise validation_error("invalid Idempotency-Key")
-        return key
+        return validate_idem_key(key)
 
     def _idempotent_flow(self, caller, path, headers, raw_body, validator, executor):
         key = self._read_idem_key(headers)
@@ -351,9 +351,7 @@ class Service:
 
     def _validate_new_token(self, body):
         check_object(body, ["token", "day"], ["role", "team_id"])
-        raw_token = body["token"]
-        if not isinstance(raw_token, str) or raw_token == "":
-            raise validation_error("invalid token")
+        raw_token = validate_token_text(body["token"])
         day = validate_day(body["day"])
         has_role = "role" in body
         has_team = "team_id" in body
@@ -1102,8 +1100,8 @@ class Service:
         current_callers = set()
         for item in list_of("tokens"):
             check_object(item, ["token", "caller", "current", "day"])
-            tok = item["token"]
-            if not isinstance(tok, str) or tok == "" or tok in token_seen:
+            tok = validate_token_text(item["token"])
+            if tok in token_seen:
                 raise validation_error("invalid token entry")
             token_seen.add(tok)
             caller = item["caller"]
@@ -1292,8 +1290,7 @@ class Service:
             check_object(item, ["caller", "key", "path", "body", "status", "response"])
             if not isinstance(item["caller"], str) or item["caller"] == "":
                 raise validation_error("invalid idempotency caller")
-            if not isinstance(item["key"], str) or len(item["key"]) < 1 or len(item["key"]) > 200:
-                raise validation_error("invalid idempotency key")
+            validate_idem_key(item["key"])
             if not isinstance(item["path"], str):
                 raise validation_error("invalid idempotency path")
             if not is_int(item["status"]):
