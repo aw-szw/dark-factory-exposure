@@ -15,8 +15,8 @@
 
 - **Specification**: `E:\DarkFactory-Refs\starfield-buildathon-2026\challenges\exposure\spec\stage-1.md`
 - **Deliverable Folder**: `E:\DarkFactory\stage-1`
-- **Attempt**: 1 of 3
-- **Status**: Active (In Progress)
+- **Attempt**: 2 of 3
+- **Status**: Active (Repair in Progress)
 - **Inherited Behavior**: None (initial stage).
 - **Changes**: Initial implementation of the Exposure HTTP API service, persistent storage, planning policy, export/import, Docker packaging, and `RUN.md`.
 - **Visual Interface**: None (HTTP API only; no UI state mapping required in Stage 1).
@@ -104,3 +104,9 @@
 5. **Query parameter validation on `GET /exposures`**: Unknown query parameters are rejected with `422 validation_failed` (strict contract hygiene); `after` must be exactly two valid IDs (`^[A-Za-z0-9_.:-]{1,64}$`) joined by a single `/` (they need not currently exist in storage).
 6. **Non-mutating endpoints**: `GET` endpoints, `POST /_test/reset`, and `POST /_test/import` do not require `Idempotency-Key` and do not check `stale_time`.
 7. **Git author identities**: Lead commits as `Factory2 Lead <factory2-lead@darkfactory.local>`; Builder commits as `Factory2 Builder <factory2-builder@darkfactory.local>`.
+
+## 7. Stage 1 Verification & Attempt History
+- **Attempt 1 of 3 — REJECTED** (Commit `beaee3b32b6e92ce039c0e312e45b2a0027cbd9c`, Tree `40301fe0be7093f810f217d33904079c8e2e9351`):
+  - **Blocking Defect (`S1-02`, `S1-04`, `S1-14`)**: `stage-1/app/validation.py` compiled `PACKAGE_RE`, `ID_RE`, `VERSION_RE`, and `INT_QUERY_RE` with `$` and matched via `.match(...)`. In Python's `re` module, `$` matches before a trailing `\n`, accepting trailing newlines in versions (`"1.2.3\n"`), package names (`"libv\n"`), IDs (`"A1\n"`), and `GET /exposures` `limit` (`limit=10%0A`) / `after` (`after=d1/A1%0A`) query params instead of returning `422 validation_failed`.
+  - **Passed on Attempt 1**: `S1-01`, `S1-03`, `S1-05`..`S1-13`, `S1-15`..`S1-20`, `INV-1`..`INV-7`; supplied isolated harness Stage 1 (`8/8` pass, Stage 2 probe `0/12` fail); 50-way concurrency; `SIGKILL` durability; 3/3 planted mutation check; 5/5 unseen paired quarters (`-43.608%` total loss vs §14 reference, zero regressions, max `POST /plans` `224.11ms` at max scale).
+  - **Action**: Advanced Stage 1 to **Attempt 2 of 3**; dispatched surgical repair to Factory2 Builder (anchor all validation regexes with `\Z` / `fullmatch` without `$`, verify no other `$` regexes allow trailing newlines across body/path/query/header validators, add regression tests covering all 5 repros, re-run local checks + Docker smoke, freeze clean commit, hand off to Verifier as Attempt 2 of 3).
