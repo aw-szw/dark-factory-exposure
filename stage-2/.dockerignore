@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+tests/
+bench/
+data/
+*.db
+*.db-wal
+*.db-shm
+.git/

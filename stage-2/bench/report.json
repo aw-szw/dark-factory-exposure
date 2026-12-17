@@ -1,0 +1,244 @@
+{
+  "max_scale_http": {
+    "import_ms": 807.03,
+    "max_volume": {
+      "advisories": 600,
+      "deployments": 300,
+      "ecosystems": 4,
+      "freezes": 30,
+      "open_exposures": 54000,
+      "packages": 100,
+      "packages_per_deployment": 30,
+      "releases": 3000,
+      "slots": 1000,
+      "teams": 20,
+      "yanked_releases": 200
+    },
+    "plan_latencies_ms": [
+      215.74,
+      211.74,
+      207.57,
+      240.76,
+      212.98
+    ],
+    "plan_median_ms": 212.98,
+    "plan_min_ms": 207.57,
+    "plan_peak_ms": 240.76,
+    "upgrades_returned": 7643
+  },
+  "paired": {
+    "quarters": [
+      {
+        "candidate_loss": 75767625,
+        "candidate_peak_ms": 0.37,
+        "candidate_upgrades": 666,
+        "candidate_wall_s": 0.04,
+        "delta": -1245760,
+        "meta": {
+          "advisories_per_pkg": 5,
+          "deployments": 40,
+          "exploit_mode": "likelihood",
+          "freeze_mode": "some",
+          "freezes": 14,
+          "packages": 16,
+          "release_ecosystems": [
+            "plain",
+            "wren",
+            "heron",
+            "crane"
+          ],
+          "releases_per_pkg": 10,
+          "slots_per_day": 4,
+          "window_mode": "balanced",
+          "yanked_releases": 19
+        },
+        "outcome": "win",
+        "pct_change": -1.618,
+        "quarter": "shared_slots",
+        "reference_loss": 77013385,
+        "reference_peak_ms": 0.27,
+        "reference_upgrades": 693,
+        "reference_wall_s": 0.04,
+        "seed": 1101
+      },
+      {
+        "candidate_loss": 65795155,
+        "candidate_peak_ms": 0.55,
+        "candidate_upgrades": 542,
+        "candidate_wall_s": 0.05,
+        "delta": -4914700,
+        "meta": {
+          "advisories_per_pkg": 6,
+          "deployments": 40,
+          "exploit_mode": "high",
+          "freeze_mode": "some",
+          "freezes": 14,
+          "packages": 16,
+          "release_ecosystems": [
+            "plain",
+            "wren",
+            "heron",
+            "crane"
+          ],
+          "releases_per_pkg": 10,
+          "slots_per_day": 2,
+          "window_mode": "balanced",
+          "yanked_releases": 16
+        },
+        "outcome": "win",
+        "pct_change": -6.951,
+        "quarter": "plain_pressure",
+        "reference_loss": 70709855,
+        "reference_peak_ms": 0.44,
+        "reference_upgrades": 650,
+        "reference_wall_s": 0.06,
+        "seed": 2202
+      },
+      {
+        "candidate_loss": 18749630,
+        "candidate_peak_ms": 0.47,
+        "candidate_upgrades": 597,
+        "candidate_wall_s": 0.04,
+        "delta": -5599530,
+        "meta": {
+          "advisories_per_pkg": 5,
+          "deployments": 48,
+          "exploit_mode": "likelihood",
+          "freeze_mode": "heavy",
+          "freezes": 73,
+          "packages": 16,
+          "release_ecosystems": [
+            "plain",
+            "wren",
+            "heron",
+            "crane"
+          ],
+          "releases_per_pkg": 12,
+          "slots_per_day": 3,
+          "window_mode": "sparse",
+          "yanked_releases": 25
+        },
+        "outcome": "win",
+        "pct_change": -22.997,
+        "quarter": "exotic_leverage",
+        "reference_loss": 24349160,
+        "reference_peak_ms": 0.21,
+        "reference_upgrades": 681,
+        "reference_wall_s": 0.04,
+        "seed": 3303
+      },
+      {
+        "candidate_loss": 8203460,
+        "candidate_peak_ms": 0.32,
+        "candidate_upgrades": 395,
+        "candidate_wall_s": 0.02,
+        "delta": -40065,
+        "meta": {
+          "advisories_per_pkg": 8,
+          "deployments": 30,
+          "exploit_mode": "likelihood",
+          "freeze_mode": "some",
+          "freezes": 10,
+          "packages": 12,
+          "release_ecosystems": [
+            "plain",
+            "wren",
+            "heron",
+            "crane"
+          ],
+          "releases_per_pkg": 12,
+          "slots_per_day": 5,
+          "window_mode": "balanced",
+          "yanked_releases": 48
+        },
+        "outcome": "win",
+        "pct_change": -0.486,
+        "quarter": "multi_adv_yanks",
+        "reference_loss": 8243525,
+        "reference_peak_ms": 0.18,
+        "reference_upgrades": 440,
+        "reference_wall_s": 0.02,
+        "seed": 4404
+      },
+      {
+        "candidate_loss": 71466320,
+        "candidate_peak_ms": 0.48,
+        "candidate_upgrades": 495,
+        "candidate_wall_s": 0.05,
+        "delta": -318405,
+        "meta": {
+          "advisories_per_pkg": 6,
+          "deployments": 36,
+          "exploit_mode": "high",
+          "freeze_mode": "heavy",
+          "freezes": 52,
+          "packages": 16,
+          "release_ecosystems": [
+            "plain",
+            "wren",
+            "heron",
+            "crane"
+          ],
+          "releases_per_pkg": 10,
+          "slots_per_day": 4,
+          "window_mode": "balanced",
+          "yanked_releases": 22
+        },
+        "outcome": "win",
+        "pct_change": -0.444,
+        "quarter": "freeze_cliffs",
+        "reference_loss": 71784725,
+        "reference_peak_ms": 0.28,
+        "reference_upgrades": 526,
+        "reference_wall_s": 0.03,
+        "seed": 5505
+      },
+      {
+        "candidate_loss": 107809700,
+        "candidate_peak_ms": 7.58,
+        "candidate_upgrades": 14396,
+        "candidate_wall_s": 1.09,
+        "delta": -467088680,
+        "meta": {
+          "advisories_per_pkg": 6,
+          "deployments": 300,
+          "exploit_mode": "likelihood",
+          "freeze_mode": "some",
+          "freezes": 100,
+          "packages": 100,
+          "release_ecosystems": [
+            "plain",
+            "wren",
+            "heron",
+            "crane"
+          ],
+          "releases_per_pkg": 30,
+          "slots_per_day": 25,
+          "window_mode": "balanced",
+          "yanked_releases": 255
+        },
+        "outcome": "win",
+        "pct_change": -81.247,
+        "quarter": "max_scale",
+        "reference_loss": 574898380,
+        "reference_peak_ms": 48.74,
+        "reference_upgrades": 15792,
+        "reference_wall_s": 5.75,
+        "seed": 6606
+      }
+    ],
+    "summary": {
+      "candidate_peak_ms": 7.58,
+      "count": 6,
+      "losses": 0,
+      "mean_candidate_loss": 57965315.0,
+      "mean_delta": -79867856.667,
+      "mean_pct_change": -57.945,
+      "mean_reference_loss": 137833171.667,
+      "ties": 0,
+      "wins": 6,
+      "worst_regression_abs": -40065,
+      "worst_regression_pct": -0.444
+    }
+  }
+}
