@@ -345,8 +345,8 @@
 
 - **Specification**: `E:\DarkFactory-Refs\starfield-buildathon-2026\challenges\exposure\spec\stage-4.md` (extending `stage-1.md`, `stage-2.md`, and `stage-3.md`)
 - **Deliverable Folder**: `E:\DarkFactory\stage-4` (copied forward from frozen `stage-3/`, self-contained with source, tests, `Dockerfile`, `RUN.md`; NEVER modify `stage-1/`, `stage-2/`, or `stage-3/`)
-- **Attempt**: 1 of 3
-- **Status**: Active (In Progress)
+- **Attempt**: 2 of 3
+- **Status**: Active (Attempt 2 Repair In Progress)
 - **Inherited Behavior**: All Stage 1 (`S1-01`..`S1-20`), Stage 2 (`S2-01`..`S2-16`, dashboard contract §2.3), and Stage 3 (`S3-01`..`S3-15`, release `requires`, exposure `via`, dependency-consistent Rule 3 & Rule 4 planning, historical `as_of` reads) requirements and invariants (`INV-1`..`INV-7`) continue to apply, extended with advisory amendments & withdrawals, late-reported exploits (`since`), moment-ordered exposures with dynamic severity-based `fix_by`, late scans (up to 14 days behind), point-in-time knowledge reads (`known` alongside `as_of`), accepted risk (`POST /acceptances`), unreliable/failing plan upgrades, and Stage-3/2/1 upgrade import compatibility.
 - **Changes**:
   1. Advisory lifecycle revisions: `POST /advisories/{id}/amendments` (`feed`, `day` + at least one of `ranges`/`severity`), `POST /advisories/{id}/withdrawal` (`feed`, `day` only), `409 withdrawn` on amending/withdrawing/flagging a withdrawn advisory, and permanent `"amended_day"` / `"withdrawn_day"` fields on every Stage-4 advisory record.
@@ -404,10 +404,12 @@
      - Across each deployment's freeze-aware window gap `[d, next_patchable_day(dep, d))`, compute each exposure's daily avoided weight using current amended `severity` (`fix_by = opened_day + SLA(severity)`), setting daily weight to `0` on every day `t` covered by an acceptance (`t <= accepted_until_covering(dep, adv, t)`).
      - Exposures accepted across the entire gap contribute `0` value (never stealing slots from unaccepted risk); exposures whose acceptance expires before `next_patchable_day` earn exact avoided-loss credit for the uncovered days `(until, next_patchable_day)` and are eligible as value-maximizing candidates (allowed by Rule 3!).
      - The **Rule 4 safety valve** strictly filters to currently open exposures that are **NOT accepted on day `d`**, so accepted exposures never force wasted/zero-net upgrades when slots remain.
-  2. **Online Team Execution-Reliability Weighting (Exact Integer Arithmetic)**:
-     - Track per-team empirical upgrade outcomes from past plans (`plan_day < d`) against observed deployment scans (counting confirmed executions where a subsequent scan shows the upgraded version `>= target` vs non-executions where the deployment still runs `< target` on a subsequent day; smooth with a conservative integer Beta prior e.g. `alpha0 = 4, beta0 = 1` scaled to `0..1000`, with a floor e.g. `>= 100` so high-severity exposures on flaky teams are never permanently starved and Rule 4 is always respected).
-     - Scale each deployment's expected avoided loss by `p_hat(team(dep))` in exact integer arithmetic!
-     - **Zero-regression property**: When all teams succeed at the same rate (e.g. 100%), all teams share identical `p_hat`, preserving Stage 3's exact ranking! When team failure rates differ, scarce slots shift automatically toward reliable teams while flaky teams still piggyback on 0-marginal-cost shared slots.
+  2. **Online Team Execution-Reliability Weighting (Exact Integer Arithmetic — Revised for Attempt 2)**:
+     - Track every planned upgrade `(plan_seq, plan_day, dep_id, team_id, eco, pkg, target_ver)` using the same monotonic `acceptance_seq` sequence as scans (persisted across SQLite restarts and Stage-4 export/import).
+     - For every planned upgrade `u_i` on a strictly prior day (`plan_day_i < current_day`), let `(next_plan_day, next_plan_seq)` be the next planned upgrade for the same `(dep_id, eco, pkg)` (or `(+inf, +inf)` if none). Count `u_i` as a **success** iff there exists a scan of `dep_id` with `(plan_day_i, plan_seq_i) < (scan_day, scan_seq) < (next_plan_day, next_plan_seq)` where `(eco, pkg)` has version `>= target_ver` (or is no longer installed); otherwise count `u_i` as a **failure** (capturing silent failures where no scan is emitted per spec, crediting same-day success scans with `scan_seq > plan_seq`, and preventing an eventual later success from retroactively crediting earlier failed attempts).
+     - Compute exact integer reliability with an **optimistic prior** (`alpha0 = 2, beta0 = 0`, floor `100`, scale `1000`): `p_hat(team) = max(100, ((s + 2) * 1000) // (n + 2))` (so `n = 0 -> 1000` and `s == n -> 1000`, guaranteeing **zero penalty on 100%-reliable teams** and exact preservation of Stage 3's ranking when no team fails, while immediately demoting failing teams — e.g., `0/2 -> 500`, `0/5 -> 285`, `0/10 -> 166`, `2/10 -> 333`).
+     - Exclude withdrawn advisories (`WHERE withdrawn_day IS NULL`) when building `_build_plan_context` / `_PackagePlanData` so safe target versions are never penalized by withdrawn advisories.
+     - Scale each deployment's expected avoided loss by `p_hat(team(dep))` in exact integer arithmetic. Scarce slots shift automatically toward reliable teams while flaky teams still piggyback on 0-marginal-cost shared slots and remain covered by the Rule 4 safety valve.
   3. **Preserved Stage-3 Attempt 3 Soundness & Speed**:
      - Preserve precomputed `incoming_masks` bitmasks, post-budget min-cost `seen_cand`, exhaustive-only `closure_cache`, single-package `eval_cache`, and full `_plan_static` invalidation across all Stage-4 mutations. Target `< 350ms` peak max-scale `POST /plans` (hard gate `< 500ms`, spec timeout `1,000ms`).
 - **Comparison Budget & Selection Rule**:
@@ -442,4 +444,20 @@
 9. **Idempotency body equality with optional `"since"`**: Canonical JSON body comparison is preserved (`{"day": 10}` and `{"day": 10, "since": 10}` are distinct bodies per §12, matching optional `"ecosystem"` and `"requires"`).
 
 ## 4.8 Stage 4 Verification & Attempt History
-- **Attempt 1 of 3**: Dispatched (`Prepare` to Factory2 Verifier + `Build` to Factory2 Builder).
+- **Attempt 1 of 3 — REJECTED** (Commit `9e3a1615648621d021f8f23b0daaefb7d89d2eed`, Root Tree `29a27296ac7996af8b518803b18146dfc47de5fd`, Stage-4 Tree `7c5d33d8d5af30a1ebe7fed1fbc7dc05025af9a1`, `stage-4/app` Tree `59d98d2bcf0e0e92aaea6d6e2989b82bfd2f09d3`, authored by `Factory2 Builder`):
+  - **Passed on Attempt 1**: `103/103` unit tests; supplied isolated Stage-4 acceptance harness (`--stage 4 --mode isolated`, `stage 1` `8/8`, `stage 2` `12/12`, `stage 3` `6/6`, `stage 4` `6/6` with real `stage-3` upgrade, `overshoot: null`); offline Docker build & runtime (`GET /health` `15.6ms`); `6/6` independent functional Stage-4 suites; live frozen Stage-3 (`177946e`) -> Stage-4 container upgrade; Playwright/Chromium dashboard audit at `1280×800` & `390×844` (`0` external requests, `0` console/page errors, `0px` overflow); 50-way concurrency (`47.62ms`); `SIGKILL` durability (`0.408s`); max-scale banded latency (`post_plan_max_ms: 408.05ms < 500ms`); `3/3` planted mutation detection.
+  - **5 Live-Reproduced Blocking Defects**:
+    1. **Defect 1 (`S4-15` / §4.4 Planning Quality + `S4-01` Withdrawn Advisory Leakage)**:
+       - `_team_reliability` (`stage-4/app/service.py`) skipped plans with no subsequent scan (`if found is None: continue`), ignored same-day success scans (`scan_day == plan_day`), let one eventual scan retroactively credit earlier failed plans, and defaulted un-scanned failing teams to `1.0` while shrinking 100%-reliable teams to `(s+1)/(n+2) < 1.0` — inverting reliability! Unseen 4-quarter paired benchmark lost **`+16.314%` overall** (`13,161,078` vs `11,315,090`, 1 win / 1 tie / 2 losses, worst `+58.877%`).
+       - `_build_plan_context` (`stage-4/app/service.py`) queried `SELECT * FROM advisories` without `WHERE withdrawn_day IS NULL`, penalizing safe target versions covered by withdrawn advisories.
+    2. **Defect 2 (`S4-07` / `S4-10` — Stage-4 Import Rejects Valid `until == day` Acceptances)**:
+       - `_validate_import_data` (`stage-4/app/service.py`) checked `until <= start` instead of `until < start`, returning `422 invalid acceptance bounds` when importing a valid `until == day` Stage-4 export.
+    3. **Defect 3 (`S4-06` / `INV-5` — Bi-Temporal `known` Leaks Late Scans Into `via`)**:
+       - `_handle_exposures` (`stage-4/app/service.py`) called `compute_deployment(self.store, dep_id, eval_day)` without `known_cutoff=known`, leaking late scans accepted after `known` into `via`.
+    4. **Defect 4 (`S2-09` / `S3-04` / `S4-16` / `INV-3` — `POST /yanks` Leaves Stale `_dep_model` Cache, Violating Rule 3)**:
+       - `Service.handle` (`stage-4/app/service.py`) failed to invalidate `self._dep_model` on `/yanks` (and `find_safety_move` did not recheck `ctx.yanked`), causing `POST /plans` after `POST /yanks` to emit a yanked release.
+    5. **Defect 5 (`S3-04` / `S4-09` / `INV-4` — `incoming_masks` Wildcard Short-Circuit Violates Rule 4)**:
+       - `stage-4/app/policy.py` set `masks = {vt: all_mask for vt in q_keys}` whenever any incoming range was `(None, None)`, collapsing distinct versions against co-occurring stricter incoming ranges so `seen_cand` suppressed valid closures (`upgrades = []`).
+  - **Minor Note**: Committed `stage-4/bench/report.json` held stale local numbers (`500.38ms`/`608.38ms`) that did not match the submitted commit; refresh before freezing Attempt 2.
+  - **Action**: Advanced Stage 4 to **Attempt 2 of 3**; dispatched complete repair assignment and reproductions to Factory2 Builder.
+- **Attempt 2 of 3**: Dispatched (`Repair` to Factory2 Builder).
