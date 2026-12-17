@@ -8,6 +8,8 @@ It generates deterministic 180-day synthetic Stage-4 quarters covering:
 * advisory amendments and withdrawals,
 * late scans and late-reported exploits (``since``),
 * multi-ecosystem dependencies, shared slots, yanks, and freezes,
+* multi-seed mixed fleets with plain high-severity work alongside
+  multi-package shared-slot wren/heron/crane dependency closures,
 * max-scale banded dependency fleets.
 
 The candidate policy is compared against the exact Stage-4 starting policy
@@ -985,6 +987,42 @@ def simulate(scenario, policy_fn, validate=False):
     }
 
 
+def mixed_closure_quarters():
+    return [
+        make_quarter(
+            name,
+            seed,
+            deployments=36,
+            packages=16,
+            releases_per_pkg=12,
+            advisories_per_pkg=6,
+            pkgs_per_dep=8,
+            slots_per_day=3,
+            window_mode="balanced",
+            exploit_mode="high",
+            freeze_mode="some",
+            yank_rate=0.18,
+            acceptance_rate=0.4,
+            amendment_rate=0.55,
+            withdrawal_rate=0.2,
+            late_exploit_rate=0.35,
+            late_scan_events=30,
+            teams=4,
+            team_rates={
+                "team00": 0.25,
+                "team01": 0.5,
+                "team02": 0.75,
+                "team03": 1.0,
+            },
+        )
+        for name, seed in (
+            ("mixed_closures_a", 7707),
+            ("mixed_closures_b", 8808),
+            ("mixed_closures_c", 9909),
+        )
+    ]
+
+
 def default_quarters():
     return [
         make_quarter(
@@ -1098,6 +1136,7 @@ def default_quarters():
             late_scan_events=40,
             scan_period=7,
         ),
+        *mixed_closure_quarters(),
     ]
 
 

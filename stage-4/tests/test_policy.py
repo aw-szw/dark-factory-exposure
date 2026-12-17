@@ -786,6 +786,281 @@ class TestCandidatePolicy(unittest.TestCase):
         for pkgs in by_dep.values():
             self.assertEqual(pkgs, {("wapp", "2.0.0"), ("wlib", "2.0.0")})
 
+    def test_multi_bundle_dedups_repeated_closure_roots_per_deployment(self):
+        releases = {
+            ("wren", "wapp"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("wren", "wlib"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("plain", "papp"): release_list("plain", ["1.0.0", "2.0.0"]),
+            ("plain", "plib"): release_list("plain", ["1.0.0", "2.0.0"]),
+        }
+        deployments = {
+            "a": {
+                "criticality": 3,
+                "windows": [1],
+                "packages": {
+                    ("wren", "wapp"): "1.0.0",
+                    ("wren", "wlib"): "1.0.0",
+                },
+            },
+            "p0": {
+                "criticality": 5,
+                "windows": [1],
+                "packages": {
+                    ("plain", "papp"): "1.0.0",
+                    ("plain", "plib"): "1.0.0",
+                },
+            },
+        }
+        exposures = [
+            exp("a", "A-WAPP", "wren", "wapp", "1.0.0", 0, 30),
+            exp("a", "A-WLIB", "wren", "wlib", "1.0.0", 0, 30),
+            exp("p0", "A-PAPP", "plain", "papp", "1.0.0", 0, 30),
+        ]
+        advisories = {
+            "A-WAPP": adv("A-WAPP", "wren", "wapp", [("1.0.0", "2.0.0")], severity=80),
+            "A-WLIB": adv("A-WLIB", "wren", "wlib", [("1.0.0", "2.0.0")], severity=80),
+            "A-PAPP": adv("A-PAPP", "plain", "papp", [("1.0.0", "2.0.0")], severity=100),
+        }
+        requires = {
+            ("wren", "wapp", vk("wren", "1.0.0")): (
+                ("wlib", ranges("wren", [(None, "2.0.0")])),
+            ),
+            ("wren", "wapp", vk("wren", "2.0.0")): (
+                ("wlib", ranges("wren", [("2.0.0", None)])),
+            ),
+            ("plain", "papp", vk("plain", "1.0.0")): (
+                ("plib", ranges("plain", [(None, "2.0.0")])),
+            ),
+            ("plain", "papp", vk("plain", "2.0.0")): (
+                ("plib", ranges("plain", [("2.0.0", None)])),
+            ),
+        }
+        ctx = PlanningContext(
+            1,
+            2,
+            deployments,
+            releases,
+            advisories,
+            exposures,
+            requires=requires,
+        )
+        upgrades = candidate_policy(ctx)
+        self.assertEqual(len(upgrades), 2)
+        self.assertTrue(all(u["deployment_id"] == "p0" for u in upgrades))
+        self.assertTrue(all(u["ecosystem"] == "plain" for u in upgrades))
+
+    def test_multi_bundle_piggybacks_on_already_paid_shared_slot(self):
+        releases = {
+            ("wren", "wapp"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("wren", "wmid"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("wren", "wlib"): release_list("wren", ["1.0.0", "2.0.0"]),
+        }
+        deployments = {}
+        for dep_id, pkg in (("d0", "wapp"), ("d1", "wapp"), ("d2", "wmid"), ("d3", "wmid")):
+            deployments[dep_id] = {
+                "criticality": 3,
+                "windows": [1],
+                "packages": {
+                    ("wren", pkg): "1.0.0",
+                    ("wren", "wlib"): "1.0.0",
+                },
+            }
+        exposures = [
+            exp("d0", "A-WAPP", "wren", "wapp", "1.0.0", 0, 30),
+            exp("d1", "A-WAPP", "wren", "wapp", "1.0.0", 0, 30),
+            exp("d2", "A-WMID", "wren", "wmid", "1.0.0", 0, 30),
+            exp("d3", "A-WMID", "wren", "wmid", "1.0.0", 0, 30),
+        ]
+        advisories = {
+            "A-WAPP": adv("A-WAPP", "wren", "wapp", [("1.0.0", "2.0.0")], severity=80),
+            "A-WMID": adv("A-WMID", "wren", "wmid", [("1.0.0", "2.0.0")], severity=80),
+        }
+        requires = {}
+        for pkg in ("wapp", "wmid"):
+            requires[("wren", pkg, vk("wren", "1.0.0"))] = (
+                ("wlib", ranges("wren", [(None, "2.0.0")])),
+            )
+            requires[("wren", pkg, vk("wren", "2.0.0"))] = (
+                ("wlib", ranges("wren", [("2.0.0", None)])),
+            )
+        ctx = PlanningContext(
+            1,
+            3,
+            deployments,
+            releases,
+            advisories,
+            exposures,
+            requires=requires,
+        )
+        upgrades = candidate_policy(ctx)
+        self.assertEqual(len(upgrades), 8)
+        by_dep = {}
+        for u in upgrades:
+            by_dep.setdefault(u["deployment_id"], set()).add(
+                (u["package"], u["version"])
+            )
+        self.assertEqual(
+            by_dep,
+            {
+                "d0": {("wapp", "2.0.0"), ("wlib", "2.0.0")},
+                "d1": {("wapp", "2.0.0"), ("wlib", "2.0.0")},
+                "d2": {("wmid", "2.0.0"), ("wlib", "2.0.0")},
+                "d3": {("wmid", "2.0.0"), ("wlib", "2.0.0")},
+            },
+        )
+
+    def test_multi_bundle_filters_jointly_invalid_plans_and_repushes_live(self):
+        releases = {
+            ("wren", "wapp"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("wren", "wmid"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("wren", "wlib"): release_list("wren", ["1.0.0", "2.0.0"]),
+        }
+        deployments = {
+            "d0": {
+                "criticality": 5,
+                "windows": [1],
+                "packages": {
+                    ("wren", "wapp"): "1.0.0",
+                    ("wren", "wlib"): "1.0.0",
+                    ("wren", "wmid"): "1.0.0",
+                },
+            },
+            "d1": {
+                "criticality": 3,
+                "windows": [1],
+                "packages": {
+                    ("wren", "wapp"): "1.0.0",
+                    ("wren", "wlib"): "1.0.0",
+                },
+            },
+            "dx": {
+                "criticality": 5,
+                "windows": [1],
+                "packages": {
+                    ("wren", "wmid"): "1.0.0",
+                    ("wren", "wlib"): "1.0.0",
+                },
+            },
+        }
+        exposures = [
+            exp("d0", "A-WAPP", "wren", "wapp", "1.0.0", 0, 30),
+            exp("d1", "A-WAPP", "wren", "wapp", "1.0.0", 0, 30),
+            exp("d0", "A-WMID", "wren", "wmid", "1.0.0", 0, 30),
+            exp("dx", "A-WMID", "wren", "wmid", "1.0.0", 0, 30),
+        ]
+        advisories = {
+            "A-WAPP": adv("A-WAPP", "wren", "wapp", [("1.0.0", "2.0.0")], severity=80),
+            "A-WMID": adv("A-WMID", "wren", "wmid", [("1.0.0", "2.0.0")], severity=100),
+        }
+        requires = {
+            ("wren", "wapp", vk("wren", "1.0.0")): (
+                ("wlib", ranges("wren", [(None, "2.0.0")])),
+            ),
+            ("wren", "wapp", vk("wren", "2.0.0")): (
+                ("wlib", ranges("wren", [("2.0.0", None)])),
+            ),
+            ("wren", "wmid", vk("wren", "1.0.0")): (
+                ("wlib", ranges("wren", [(None, "2.0.0")])),
+            ),
+            ("wren", "wmid", vk("wren", "2.0.0")): (
+                ("wlib", ranges("wren", [(None, "2.0.0")])),
+            ),
+        }
+        ctx = PlanningContext(
+            1,
+            4,
+            deployments,
+            releases,
+            advisories,
+            exposures,
+            requires=requires,
+        )
+        upgrades = candidate_policy(ctx)
+        by_dep = {}
+        for u in upgrades:
+            by_dep.setdefault(u["deployment_id"], set()).add(
+                (u["package"], u["version"])
+            )
+        self.assertEqual(
+            by_dep,
+            {
+                "d0": {("wmid", "2.0.0")},
+                "dx": {("wmid", "2.0.0")},
+                "d1": {("wapp", "2.0.0"), ("wlib", "2.0.0")},
+            },
+        )
+
+    def test_move_bundle_multi_bundle_tie_break_is_deterministic(self):
+        releases = {
+            ("plain", "papp"): release_list("plain", ["1.0.0", "2.0.0"]),
+            ("heron", "zmid"): release_list("heron", ["1.0", "2.0"]),
+            ("wren", "wapp"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("wren", "wlib"): release_list("wren", ["1.0.0", "2.0.0"]),
+        }
+        deployments = {
+            "p0": {
+                "criticality": 3,
+                "windows": [1],
+                "packages": {("plain", "papp"): "1.0.0"},
+            },
+            "h0": {
+                "criticality": 3,
+                "windows": [1],
+                "packages": {("heron", "zmid"): "1.0"},
+            },
+            "h1": {
+                "criticality": 3,
+                "windows": [1],
+                "packages": {("heron", "zmid"): "1.0"},
+            },
+            "w0": {
+                "criticality": 3,
+                "windows": [1],
+                "packages": {
+                    ("wren", "wapp"): "1.0.0",
+                    ("wren", "wlib"): "1.0.0",
+                },
+            },
+            "w1": {
+                "criticality": 3,
+                "windows": [1],
+                "packages": {
+                    ("wren", "wapp"): "1.0.0",
+                    ("wren", "wlib"): "1.0.0",
+                },
+            },
+        }
+        exposures = [
+            exp("p0", "A-PAPP", "plain", "papp", "1.0.0", 0, 30),
+            exp("h0", "A-ZMID", "heron", "zmid", "1.0", 0, 30),
+            exp("h1", "A-ZMID", "heron", "zmid", "1.0", 0, 30),
+            exp("w0", "A-WAPP", "wren", "wapp", "1.0.0", 0, 30),
+            exp("w1", "A-WAPP", "wren", "wapp", "1.0.0", 0, 30),
+        ]
+        advisories = {
+            "A-PAPP": adv("A-PAPP", "plain", "papp", [("1.0.0", "2.0.0")], severity=80),
+            "A-ZMID": adv("A-ZMID", "heron", "zmid", [("1.0", "2.0")], severity=40),
+            "A-WAPP": adv("A-WAPP", "wren", "wapp", [("1.0.0", "2.0.0")], severity=80),
+        }
+        requires = {
+            ("wren", "wapp", vk("wren", "1.0.0")): (
+                ("wlib", ranges("wren", [(None, "2.0.0")])),
+            ),
+            ("wren", "wapp", vk("wren", "2.0.0")): (
+                ("wlib", ranges("wren", [("2.0.0", None)])),
+            ),
+        }
+        ctx2 = PlanningContext(
+            1, 2, deployments, releases, advisories, exposures, requires=requires
+        )
+        selected2 = {u["deployment_id"] for u in candidate_policy(ctx2)}
+        self.assertEqual(selected2, {"h0", "h1", "p0"})
+        ctx3 = PlanningContext(
+            1, 3, deployments, releases, advisories, exposures, requires=requires
+        )
+        selected3 = {u["deployment_id"] for u in candidate_policy(ctx3)}
+        self.assertEqual(selected3, {"h0", "h1", "w0", "w1"})
+
     def test_slots_zero_returns_empty(self):
         releases = {("plain", "libz"): release_list("plain", ["1.0.0", "1.1.0"])}
         deployments = {
