@@ -557,7 +557,7 @@ class _DepData:
         "yanked",
         "requires",
         "rev_cur",
-        "incoming_any",
+        "incoming_masks",
         "cur_names",
         "comp_of",
         "comp_pairs",
@@ -598,7 +598,7 @@ class _DepData:
                 release_keys[key] = keyset
                 candidates[key] = model.candidates(key, cur[key])
             rev_cur = {}
-            incoming_sets = {}
+            incoming_ranges_by_q = {}
             comp_of = {}
             comp_pairs = {}
             comp_slot_keys = {}
@@ -612,8 +612,8 @@ class _DepData:
                     for vt in release_keys[p]:
                         for target, ranges in full_requires.get((eco, p[1], vt), ()):
                             q = (eco, target)
-                            if q in cur:
-                                incoming_sets.setdefault(q, set()).add(ranges)
+                            if q in cur and q != p:
+                                incoming_ranges_by_q.setdefault(q, set()).add(ranges)
                 layout_key = tuple(sorted(cur.items()))
                 layout = model.layout_cache.get(layout_key)
                 if layout is None:
@@ -647,9 +647,17 @@ class _DepData:
                         model.layout_cache[layout_key] = layout
                 else:
                     comp_of, comp_pairs, comp_slot_keys = layout
-            incoming_any = {
-                q: tuple(sorted(rs, key=repr)) for q, rs in incoming_sets.items()
-            }
+            incoming_masks = {}
+            for q, range_set in incoming_ranges_by_q.items():
+                ranges_list = tuple(sorted(range_set, key=repr))
+                masks = {}
+                for vt in release_keys[q]:
+                    mask = 0
+                    for idx, ranges in enumerate(ranges_list):
+                        if version_in_ranges(vt, ranges):
+                            mask |= 1 << idx
+                    masks[vt] = mask
+                incoming_masks[q] = masks
             snap = (
                 cur,
                 cur_names,
@@ -659,7 +667,7 @@ class _DepData:
                 release_keys,
                 candidates,
                 rev_cur,
-                incoming_any,
+                incoming_masks,
                 comp_of,
                 comp_pairs,
                 comp_slot_keys,
@@ -675,7 +683,7 @@ class _DepData:
             self.release_keys,
             self.candidates,
             self.rev_cur,
-            self.incoming_any,
+            self.incoming_masks,
             self.comp_of,
             self.comp_pairs,
             self.comp_slot_keys,
@@ -737,7 +745,11 @@ class _DepData:
                     return False
         return True
 
-    def solve_closure(self, base, root, paid_slots, remaining, node_limit=20000):
+    def solve_closure(
+        self, base, root, paid_slots, remaining, node_limit=20000, status=None
+    ):
+        if status is not None:
+            status["exhaustive"] = True
         if remaining < 0:
             return None
         start = dict(base)
@@ -762,7 +774,7 @@ class _DepData:
         nodes = [0]
         reqs = self.reqs
         rev_cur = self.rev_cur
-        incoming_any = self.incoming_any
+        incoming_masks = self.incoming_masks
         candidates = self.candidates
 
         def dfs(assign, new_assign, cost):
@@ -824,7 +836,7 @@ class _DepData:
             if viol in assign:
                 return
             eco = viol[0]
-            inc_ranges = incoming_any.get(viol, ())
+            inc_mask_map = incoming_masks.get(viol)
             seen_cand = {}
             for vt, _vtext in candidates.get(viol, ()):
                 rq = reqs(viol, vt)
@@ -856,12 +868,8 @@ class _DepData:
                     add_cost = 0 if (eco, viol[1], vt) in paid_slots else 1
                 if cost + add_cost > remaining:
                     continue
-                incoming_sig = (
-                    tuple(version_in_ranges(vt, ranges) for ranges in inc_ranges)
-                    if inc_ranges
-                    else ()
-                )
-                sig = (rq, incoming_sig)
+                incoming_mask = 0 if inc_mask_map is None else inc_mask_map.get(vt, 0)
+                sig = (rq, incoming_mask)
                 prev = seen_cand.get(sig)
                 if prev is not None and prev <= add_cost:
                     continue
@@ -876,6 +884,8 @@ class _DepData:
                 if best_len is not None and best_len == nlen + 1 and cost >= best_cost:
                     break
         dfs(start, dict(root), start_cost)
+        if status is not None:
+            status["exhaustive"] = nodes[0] <= node_limit
         if best is None:
             return None
         return best, best_cost
@@ -1329,10 +1339,20 @@ def _candidate_deps(ctx):
         ck = (comp_pairs, tuple(state_list), (pair, vt), paid_sig)
         cached = dm.closure_cache.get(ck, False)
         if cached is False:
+            status = {}
             cached = data.solve_closure(
-                base_comp, {pair: vt}, paid_slots, 10**9, node_limit=node_limit
+                base_comp,
+                {pair: vt},
+                paid_slots,
+                10**9,
+                node_limit=node_limit,
+                status=status,
             )
-            if cached is not None and len(dm.closure_cache) < 100000:
+            if (
+                cached is not None
+                and status.get("exhaustive", False)
+                and len(dm.closure_cache) < 100000
+            ):
                 dm.closure_cache[ck] = cached
         if cached is None:
             return None

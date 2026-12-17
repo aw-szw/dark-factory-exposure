@@ -5,7 +5,13 @@ import time
 import unittest
 
 from helpers import Harness
-from app.policy import PlanningContext, candidate_policy, reference_policy, sla_days
+from app.policy import (
+    PlanningContext,
+    _DependencyModel,
+    candidate_policy,
+    reference_policy,
+    sla_days,
+)
 from app.validation import canonical_json
 from app.versions import ECOSYSTEMS, version_key
 
@@ -1068,6 +1074,171 @@ class TestClosureDedupEdgeCases(Stage3Case):
             },
         )
 
+    def test_node_limit_non_exhaustive_result_not_cached(self):
+        def wvk(v):
+            return version_key("wren", v)
+
+        deps = ["lib-0", "lib-1", "lib-2", "lib-3", "lib-4", "lib-5"]
+        releases = {
+            ("wren", "app-a"): [(wvk("1.0.0"), "1.0.0"), (wvk("2.0.0"), "2.0.0")]
+        }
+        requires = {}
+        for dep in deps:
+            releases[("wren", dep)] = [(wvk("1.0.0"), "1.0.0")] + [
+                (wvk("2.%d.0" % i), "2.%d.0" % i) for i in range(6)
+            ]
+        requires[("wren", "app-a", wvk("2.0.0"))] = tuple(
+            (dep, ((wvk("2.0.0"), None),)) for dep in deps
+        )
+        packages = {("wren", "app-a"): "1.0.0"}
+        packages.update({("wren", dep): "1.0.0" for dep in deps})
+        ctx = PlanningContext(
+            1,
+            20,
+            {
+                "dep0": {
+                    "criticality": 5,
+                    "windows": list(range(7)),
+                    "packages": packages,
+                    "freezes": [],
+                    "frozen": False,
+                }
+            },
+            releases,
+            {},
+            [],
+            yanked=set(),
+            requires=requires,
+        )
+        data = _DependencyModel(ctx).for_dep("dep0")
+        capped = {}
+        sol = data.solve_closure(
+            {},
+            {("wren", "app-a"): wvk("2.0.0")},
+            set(),
+            20,
+            node_limit=5,
+            status=capped,
+        )
+        self.assertIsNone(sol)
+        self.assertFalse(capped["exhaustive"])
+        full = {}
+        sol = data.solve_closure(
+            {},
+            {("wren", "app-a"): wvk("2.0.0")},
+            set(),
+            20,
+            node_limit=20000,
+            status=full,
+        )
+        self.assertIsNotNone(sol)
+        self.assertTrue(full["exhaustive"])
+        closure, cost = sol
+        self.assertEqual(cost, 7)
+        self.assertEqual(
+            set(closure), {("wren", "app-a")} | {("wren", dep) for dep in deps}
+        )
+
+    def test_eval_cache_multi_package_distinct_co_dependency_states(self):
+        self.h.reset(
+            deployments=[
+                {"deployment_id": "dep0", "team_id": "t1", "criticality": 5, "windows": [4]},
+                {"deployment_id": "dep1", "team_id": "t1", "criticality": 5, "windows": [4]},
+            ]
+        )
+        for body in [
+            {"ecosystem": "wren", "package": "lib-b", "version": "0.9.0", "day": 0},
+            {"ecosystem": "wren", "package": "lib-b", "version": "2.0.0", "day": 0},
+            {
+                "ecosystem": "wren",
+                "package": "app-a",
+                "version": "1.0.0",
+                "day": 0,
+                "requires": [{"package": "lib-b", "range": {"introduced": "0.9.0", "fixed": "2.0.0"}}],
+            },
+            {
+                "ecosystem": "wren",
+                "package": "app-a",
+                "version": "2.0.0",
+                "day": 0,
+                "requires": [{"package": "lib-b", "range": {"introduced": "2.0.0", "fixed": None}}],
+            },
+        ]:
+            s, b = self.req("POST", "/releases", body=body, token="feed-one")
+            self.assertEqual(s, 201, b)
+        for body in [
+            {
+                "advisory_id": "ADV-A",
+                "ecosystem": "wren",
+                "package": "app-a",
+                "ranges": [{"introduced": "1.0.0", "fixed": "2.0.0"}],
+                "severity": 100,
+                "likelihood": 100,
+                "day": 0,
+            },
+            {
+                "advisory_id": "ADV-B",
+                "ecosystem": "wren",
+                "package": "lib-b",
+                "ranges": [{"introduced": "0.9.0", "fixed": "2.0.0"}],
+                "severity": 50,
+                "likelihood": 50,
+                "day": 0,
+            },
+        ]:
+            s, b = self.req("POST", "/advisories", body=body, token="feed-one")
+            self.assertEqual(s, 201, b)
+        s, b = self.req(
+            "POST",
+            "/deployments/dep0/scans",
+            body={
+                "day": 1,
+                "packages": [{"ecosystem": "wren", "package": "app-a", "version": "1.0.0"}],
+            },
+            token="scan-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.req(
+            "POST",
+            "/deployments/dep1/scans",
+            body={
+                "day": 1,
+                "packages": [
+                    {"ecosystem": "wren", "package": "app-a", "version": "1.0.0"},
+                    {"ecosystem": "wren", "package": "lib-b", "version": "0.9.0"},
+                ],
+            },
+            token="scan-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.req(
+            "POST",
+            "/deployments/dep0/scans",
+            body={
+                "day": 3,
+                "packages": [
+                    {"ecosystem": "wren", "package": "app-a", "version": "1.0.0"},
+                    {"ecosystem": "wren", "package": "lib-b", "version": "0.9.0"},
+                ],
+            },
+            token="scan-one",
+        )
+        self.assertEqual(s, 200, b)
+        s, b = self.req("POST", "/plans", body={"day": 4, "slots": 2}, token="ops-one")
+        self.assertEqual(s, 201, b)
+        got = {
+            (u["deployment_id"], u["ecosystem"], u["package"], u["version"])
+            for u in b["plan"]["upgrades"]
+        }
+        self.assertEqual(
+            got,
+            {
+                ("dep0", "wren", "app-a", "2.0.0"),
+                ("dep0", "wren", "lib-b", "2.0.0"),
+                ("dep1", "wren", "app-a", "2.0.0"),
+                ("dep1", "wren", "lib-b", "2.0.0"),
+            },
+        )
 
 class TestBandedMaxScale(Stage3Case):
     def _assert_plan_rules(self, upgrades, base, releases_by_key):
