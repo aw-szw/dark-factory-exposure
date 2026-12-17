@@ -694,6 +694,98 @@ class TestCandidatePolicy(unittest.TestCase):
             ref = reference_policy(ctx)
             check_invariants(self, ctx, ref)
 
+    def test_shared_slot_multi_package_closure_bundles_across_deployments(self):
+        releases = {
+            ("wren", "wapp"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("wren", "wlib"): release_list("wren", ["1.0.0", "2.0.0"]),
+            ("plain", "papp"): release_list("plain", ["1.0.0", "2.0.0"]),
+            ("plain", "plib"): release_list("plain", ["1.0.0", "2.0.0"]),
+        }
+        deployments = {}
+        exposures = []
+        for i in range(6):
+            dep_id = "w%d" % i
+            deployments[dep_id] = {
+                "criticality": 3,
+                "windows": list(range(7)),
+                "packages": {
+                    ("wren", "wapp"): "1.0.0",
+                    ("wren", "wlib"): "1.0.0",
+                },
+            }
+            exposures.append(
+                exp(
+                    dep_id,
+                    "A-WAPP",
+                    "wren",
+                    "wapp",
+                    "1.0.0",
+                    0,
+                    31,
+                )
+            )
+        deployments["p0"] = {
+            "criticality": 3,
+            "windows": list(range(7)),
+            "packages": {
+                ("plain", "papp"): "1.0.0",
+                ("plain", "plib"): "1.0.0",
+            },
+        }
+        exposures.append(exp("p0", "A-PAPP", "plain", "papp", "1.0.0", 0, 31))
+        advisories = {
+            "A-WAPP": adv(
+                "A-WAPP",
+                "wren",
+                "wapp",
+                [("1.0.0", "2.0.0")],
+                severity=80,
+                likelihood=100,
+            ),
+            "A-PAPP": adv(
+                "A-PAPP",
+                "plain",
+                "papp",
+                [("1.0.0", "2.0.0")],
+                severity=90,
+                likelihood=100,
+            ),
+        }
+        requires = {
+            ("wren", "wapp", vk("wren", "1.0.0")): (
+                ("wlib", ranges("wren", [(None, None)])),
+            ),
+            ("wren", "wapp", vk("wren", "2.0.0")): (
+                ("wlib", ranges("wren", [("2.0.0", None)])),
+            ),
+            ("plain", "papp", vk("plain", "1.0.0")): (
+                ("plib", ranges("plain", [(None, None)])),
+            ),
+            ("plain", "papp", vk("plain", "2.0.0")): (
+                ("plib", ranges("plain", [("2.0.0", None)])),
+            ),
+        }
+        ctx = PlanningContext(
+            1,
+            2,
+            deployments,
+            releases,
+            advisories,
+            exposures,
+            requires=requires,
+        )
+        upgrades = candidate_policy(ctx)
+        self.assertEqual(len(upgrades), 12)
+        self.assertTrue(all(u["ecosystem"] == "wren" for u in upgrades))
+        by_dep = {}
+        for u in upgrades:
+            by_dep.setdefault(u["deployment_id"], set()).add(
+                (u["package"], u["version"])
+            )
+        self.assertEqual(set(by_dep), {"w%d" % i for i in range(6)})
+        for pkgs in by_dep.values():
+            self.assertEqual(pkgs, {("wapp", "2.0.0"), ("wlib", "2.0.0")})
+
     def test_slots_zero_returns_empty(self):
         releases = {("plain", "libz"): release_list("plain", ["1.0.0", "1.1.0"])}
         deployments = {

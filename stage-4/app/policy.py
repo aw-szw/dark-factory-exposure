@@ -1543,6 +1543,7 @@ def _candidate_deps(ctx):
         seq += 1
 
     bundle_map = {}
+    multi_bundle_map = {}
     for dep_id in eligible_deps:
         data = dm.for_dep(dep_id)
         for eco, pkg in dep_pairs.get(dep_id, ()):
@@ -1581,6 +1582,30 @@ def _candidate_deps(ctx):
                         key = (eco, pkg, vt)
                         bundle_map.setdefault(key, []).append((dep_id, value))
                     break
+                elif (
+                    eco != "plain"
+                    and len(closure) > 1
+                    and all(p[0] != "plain" for p in closure)
+                ):
+                    move = {
+                        "dep_id": dep_id,
+                        "eco": eco,
+                        "pkg": pkg,
+                        "vt": vt,
+                        "vtext": vtext,
+                        "closure": closure,
+                        "value": value,
+                        "tie": (dep_id, eco, pkg, vtext),
+                    }
+                    key = tuple(sorted(closure.items()))
+                    group = multi_bundle_map.get(key)
+                    if group is None:
+                        group = {}
+                        multi_bundle_map[key] = group
+                    prev = group.get(dep_id)
+                    if prev is None or value > prev[0]:
+                        group[dep_id] = (value, move)
+                    break
                 else:
                     move = {
                         "dep_id": dep_id,
@@ -1612,6 +1637,34 @@ def _candidate_deps(ctx):
             ("", eco, pkg, vtext),
             "bundle",
             (vt, eco, pkg, vtext, deps),
+            0,
+        )
+
+    for closure_key, dep_values in multi_bundle_map.items():
+        if len(dep_values) == 1:
+            dep_id, (value, move) = next(iter(dep_values.items()))
+            push_entry(
+                value,
+                _marginal_cost(move["closure"], paid_slots),
+                move["tie"],
+                "move",
+                move,
+                entry_version(dep_id, (move["eco"], move["pkg"])),
+            )
+            continue
+        closure = dict(closure_key)
+        total = sum(value for value, _move in dep_values.values())
+        first_pair, first_vt = closure_key[0]
+        vtext = dm.for_dep(next(iter(dep_values))).release_text[first_pair][first_vt]
+        deps = [
+            (dep_id, value) for dep_id, (value, _move) in dep_values.items()
+        ]
+        push_entry(
+            total,
+            _marginal_cost(closure, paid_slots),
+            ("", first_pair[0], first_pair[1], vtext),
+            "multi_bundle",
+            (closure, deps),
             0,
         )
 
@@ -1681,6 +1734,68 @@ def _candidate_deps(ctx):
             used_slots += cost
             for p in closure:
                 bump_pair(dep_id, p)
+            continue
+
+        if entry.kind == "multi_bundle":
+            closure, deps = entry.payload
+            live = []
+            live_value = 0
+            for dep_id, value in deps:
+                data = dm.for_dep(dep_id)
+                assign = plans[dep_id]
+                if any(p in assign for p in closure):
+                    continue
+                ok = True
+                for p, vt in closure.items():
+                    if p not in data.cur or vt not in data.release_keys.get(p, ()):
+                        ok = False
+                        break
+                    if vt <= data.cur[p] or (p[0], p[1], vt) in ctx.yanked:
+                        ok = False
+                        break
+                if not ok:
+                    continue
+                if assign:
+                    combined = dict(assign)
+                    combined.update(closure)
+                    if not data.valid_plan(combined):
+                        continue
+                live.append((dep_id, value))
+                live_value += value
+            if live_value <= 0 or not live:
+                continue
+            cost = _marginal_cost(closure, paid_slots)
+            if live_value != entry.value or cost != entry.cost:
+                push_entry(
+                    live_value,
+                    cost,
+                    entry.tie,
+                    "multi_bundle",
+                    (closure, live),
+                    0,
+                )
+                continue
+            if used_slots + cost > slots:
+                continue
+            for p, vt in closure.items():
+                if p[0] != "plain":
+                    paid_slots.add((p[0], p[1], vt))
+            used_slots += cost
+            for dep_id, _value in live:
+                data = dm.for_dep(dep_id)
+                assign = plans[dep_id]
+                for p, vt in closure.items():
+                    assign[p] = vt
+                    result.append(
+                        {
+                            "deployment_id": dep_id,
+                            "ecosystem": p[0],
+                            "package": p[1],
+                            "version": data.release_text[p][vt],
+                        }
+                    )
+                for p in closure:
+                    bump_pair(dep_id, p)
             continue
 
         vt, eco, pkg, vtext, deps = entry.payload

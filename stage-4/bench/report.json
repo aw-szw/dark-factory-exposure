@@ -1,29 +1,29 @@
 {
   "banded_max_scale_http": {
     "known_read_latencies_ms": [
-      200.19,
-      253.05
+      179.12,
+      251.52
     ],
-    "known_read_peak_ms": 253.05,
+    "known_read_peak_ms": 251.52,
     "operation_latencies_ms": [
-      3.55,
-      3.3,
-      3.64,
-      164.95
+      26.89,
+      3.91,
+      3.91,
+      194.27
     ],
-    "operation_peak_ms": 164.95,
+    "operation_peak_ms": 194.27,
     "plan_latencies_ms": [
-      414.66,
-      363.77,
-      367.04,
-      377.73,
-      390.45
+      377.52,
+      346.24,
+      357.75,
+      397.25,
+      410.73
     ],
-    "plan_median_ms": 377.73,
-    "plan_min_ms": 363.77,
-    "plan_peak_ms": 414.66,
-    "setup_ms": 36142.14,
-    "upgrades_returned": 7066,
+    "plan_median_ms": 377.52,
+    "plan_min_ms": 346.24,
+    "plan_peak_ms": 410.73,
+    "setup_ms": 29311.06,
+    "upgrades_returned": 7690,
     "volume": {
       "advisories": 600,
       "coordinated_pairs_per_deployment": 15,
@@ -37,14 +37,14 @@
     }
   },
   "max_scale_http": {
-    "import_ms": 1947.52,
+    "import_ms": 1912.81,
     "known_read_latencies_ms": [
-      146.55,
-      224.5,
-      140.56,
-      213.55
+      173.83,
+      209.89,
+      165.47,
+      215.46
     ],
-    "known_read_peak_ms": 224.5,
+    "known_read_peak_ms": 215.46,
     "max_volume": {
       "advisories": 600,
       "deployments": 300,
@@ -60,23 +60,23 @@
       "yanked_releases": 200
     },
     "operation_latencies_ms": [
-      4.04,
-      3.26,
-      3.39,
-      139.21,
-      4.63
+      4.18,
+      3.66,
+      3.17,
+      140.51,
+      4.23
     ],
-    "operation_peak_ms": 139.21,
+    "operation_peak_ms": 140.51,
     "plan_latencies_ms": [
-      441.36,
-      353.24,
-      311.68,
-      331.9,
-      343.71
+      467.94,
+      383.35,
+      324.85,
+      326.27,
+      352.2
     ],
-    "plan_median_ms": 343.71,
-    "plan_min_ms": 311.68,
-    "plan_peak_ms": 441.36,
+    "plan_median_ms": 352.2,
+    "plan_min_ms": 324.85,
+    "plan_peak_ms": 467.94,
     "upgrades_returned": 2666
   },
   "paired": {
@@ -84,9 +84,9 @@
       {
         "candidate_failures": 150,
         "candidate_loss": 300392740,
-        "candidate_peak_ms": 6.29,
+        "candidate_peak_ms": 6.17,
         "candidate_upgrades": 399,
-        "candidate_wall_s": 0.67,
+        "candidate_wall_s": 0.65,
         "delta": -13568245,
         "meta": {
           "acceptances": 128,
@@ -125,21 +125,21 @@
         "quarter": "accepted_freeze",
         "reference_failures": 170,
         "reference_loss": 313960985,
-        "reference_peak_ms": 7.24,
+        "reference_peak_ms": 7.9,
         "reference_upgrades": 437,
-        "reference_wall_s": 0.53,
+        "reference_wall_s": 0.56,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 1101,
         "validated_plans": 174
       },
       {
-        "candidate_failures": 379,
-        "candidate_loss": 263632505,
-        "candidate_peak_ms": 12.87,
-        "candidate_upgrades": 805,
-        "candidate_wall_s": 1.11,
-        "delta": -24545700,
+        "candidate_failures": 394,
+        "candidate_loss": 266157300,
+        "candidate_peak_ms": 11.97,
+        "candidate_upgrades": 811,
+        "candidate_wall_s": 1.08,
+        "delta": -22020905,
         "meta": {
           "acceptances": 40,
           "advisories_per_pkg": 6,
@@ -173,25 +173,25 @@
           "yanked_releases": 16
         },
         "outcome": "win",
-        "pct_change": -8.518,
+        "pct_change": -7.641,
         "quarter": "flaky_teams",
         "reference_failures": 404,
         "reference_loss": 288178205,
-        "reference_peak_ms": 17.76,
+        "reference_peak_ms": 20.68,
         "reference_upgrades": 769,
-        "reference_wall_s": 1.11,
+        "reference_wall_s": 1.14,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 2202,
         "validated_plans": 180
       },
       {
-        "candidate_failures": 272,
-        "candidate_loss": 157325470,
-        "candidate_peak_ms": 12.25,
-        "candidate_upgrades": 673,
-        "candidate_wall_s": 1.47,
-        "delta": -11849260,
+        "candidate_failures": 266,
+        "candidate_loss": 155979735,
+        "candidate_peak_ms": 11.82,
+        "candidate_upgrades": 662,
+        "candidate_wall_s": 1.5,
+        "delta": -13194995,
         "meta": {
           "acceptances": 58,
           "advisories_per_pkg": 6,
@@ -225,25 +225,25 @@
           "yanked_releases": 25
         },
         "outcome": "win",
-        "pct_change": -7.004,
+        "pct_change": -7.8,
         "quarter": "amend_withdraw",
         "reference_failures": 323,
         "reference_loss": 169174730,
-        "reference_peak_ms": 18.21,
+        "reference_peak_ms": 21.08,
         "reference_upgrades": 770,
-        "reference_wall_s": 1.23,
+        "reference_wall_s": 1.26,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 3303,
         "validated_plans": 180
       },
       {
-        "candidate_failures": 225,
-        "candidate_loss": 144033860,
-        "candidate_peak_ms": 7.48,
-        "candidate_upgrades": 573,
-        "candidate_wall_s": 1.26,
-        "delta": -3312840,
+        "candidate_failures": 227,
+        "candidate_loss": 144000350,
+        "candidate_peak_ms": 9.83,
+        "candidate_upgrades": 574,
+        "candidate_wall_s": 1.3,
+        "delta": -3346350,
         "meta": {
           "acceptances": 59,
           "advisories_per_pkg": 7,
@@ -277,25 +277,25 @@
           "yanked_releases": 36
         },
         "outcome": "win",
-        "pct_change": -2.248,
+        "pct_change": -2.271,
         "quarter": "late_events",
         "reference_failures": 317,
         "reference_loss": 147346700,
-        "reference_peak_ms": 14.55,
+        "reference_peak_ms": 16.05,
         "reference_upgrades": 719,
-        "reference_wall_s": 1.05,
+        "reference_wall_s": 1.07,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 4404,
         "validated_plans": 178
       },
       {
-        "candidate_failures": 205,
-        "candidate_loss": 284006075,
-        "candidate_peak_ms": 12.79,
+        "candidate_failures": 208,
+        "candidate_loss": 284313335,
+        "candidate_peak_ms": 12.97,
         "candidate_upgrades": 527,
-        "candidate_wall_s": 0.91,
-        "delta": -7655170,
+        "candidate_wall_s": 0.93,
+        "delta": -7347910,
         "meta": {
           "acceptances": 108,
           "advisories_per_pkg": 6,
@@ -329,13 +329,13 @@
           "yanked_releases": 29
         },
         "outcome": "win",
-        "pct_change": -2.625,
+        "pct_change": -2.519,
         "quarter": "shared_pressure",
         "reference_failures": 191,
         "reference_loss": 291661245,
-        "reference_peak_ms": 7.75,
+        "reference_peak_ms": 14.16,
         "reference_upgrades": 493,
-        "reference_wall_s": 0.86,
+        "reference_wall_s": 0.88,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 5505,
@@ -344,9 +344,9 @@
       {
         "candidate_failures": 590,
         "candidate_loss": 1081495290,
-        "candidate_peak_ms": 25.18,
+        "candidate_peak_ms": 25.6,
         "candidate_upgrades": 1364,
-        "candidate_wall_s": 7.11,
+        "candidate_wall_s": 7.3,
         "delta": -7639405,
         "meta": {
           "acceptances": 252,
@@ -387,9 +387,9 @@
         "quarter": "banded_scale",
         "reference_failures": 722,
         "reference_loss": 1089134695,
-        "reference_peak_ms": 124.6,
+        "reference_peak_ms": 121.46,
         "reference_upgrades": 1596,
-        "reference_wall_s": 7.72,
+        "reference_wall_s": 7.82,
         "rule3_violations": 0,
         "rule4_violations": 0,
         "seed": 6606,
@@ -397,19 +397,19 @@
       }
     ],
     "summary": {
-      "candidate_peak_ms": 25.18,
+      "candidate_peak_ms": 25.6,
       "count": 6,
       "losses": 0,
-      "mean_candidate_loss": 371814323.333,
-      "mean_delta": -11428436.667,
-      "mean_pct_change": -2.982,
+      "mean_candidate_loss": 372056458.333,
+      "mean_delta": -11186301.667,
+      "mean_pct_change": -2.919,
       "mean_reference_loss": 383242760.0,
       "rule3_violations": 0,
       "rule4_violations": 0,
       "ties": 0,
       "validated_plans": 1071,
       "wins": 6,
-      "worst_regression_abs": -3312840,
+      "worst_regression_abs": -3346350,
       "worst_regression_pct": -0.701
     }
   }
